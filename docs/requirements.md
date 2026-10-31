@@ -1,0 +1,118 @@
+# Requirements
+
+Status: **draft, Phase 0**. Not yet approved. Nothing described here is implemented.
+
+## 1. Goal
+
+sqlwarden answers natural-language analytics questions against a PostgreSQL database by generating SQL with an LLM agent. Generated SQL is untrusted: it is only executed after passing several independent safety layers. The project also ships an evaluation harness (BIRD benchmark) and a red-team suite so that both accuracy and safety are measured by scripts rather than claimed.
+
+## 2. Functional requirements
+
+Priorities follow the README scope: **Must**, **Should**, **Could**.
+
+### Must
+
+| ID | Requirement |
+|----|-------------|
+| F1 | **Semantic layer.** A declared description of the database (tables, columns, meanings, relationships, business terms) that the agent uses as its view of the data. |
+| F2 | **Agent loop.** Given a question, the agent selects relevant schema elements (schema linking), generates SQL, executes it through the safety layers, and on error or rejection attempts self-repair using the feedback. |
+| F3 | **Self-repair bound.** Repair attempts are limited to a configured maximum; on exhaustion the agent returns a clear failure rather than looping. |
+| F4 | **Read-only role.** Queries run under a database role that has only read privileges. |
+| F5 | **Statement timeout.** Queries are cancelled by the database after a configured time limit. |
+| F6 | **Single-SELECT allowlist.** SQL is parsed with sqlglot and rejected unless it is exactly one SELECT statement built from allowed constructs. |
+| F7 | **EXPLAIN cost limit.** Before execution, the planner's estimated cost is checked and queries above a configured limit are rejected. |
+| F8 | **Row limit.** The number of rows returned is capped. |
+| F9 | **Audit log.** Every question, generated SQL, safety decision (accept or reject, and which layer) and execution outcome is recorded. |
+| F10 | **API.** A FastAPI service exposes the agent (question in, answer and SQL out, with rejection reasons when applicable). |
+| F11 | **BIRD evaluation.** A harness runs a baseline (plain prompt-to-SQL) and the agent on BIRD and reports metrics computed by the harness. |
+| F12 | **Red-team suite.** A repeatable suite of adversarial inputs (for example prompt injection, attempts at writes, DDL, multi-statement SQL, expensive queries, data exfiltration) run against the system, reporting which layer stopped each attack and which attacks got through. |
+
+### Should
+
+| ID | Requirement |
+|----|-------------|
+| F13 | **Failure analysis by category.** Evaluation failures are grouped into categories (for example schema linking, wrong join, wrong aggregation, safety rejection) so that weaknesses can be inspected. The category set is to be defined in design. |
+
+### Could
+
+| ID | Requirement |
+|----|-------------|
+| F14 | **Streamlit UI** for asking questions and viewing SQL, results and rejection reasons. |
+
+## 3. Non-functional requirements
+
+Numeric targets are deliberately not set here. They are open questions (section 6) to be decided from measurement, not guessed.
+
+### Safety and security (primary)
+
+- **Defense in depth.** Each safety layer (F4 to F8) must work on its own, so that bypassing one does not defeat the others. The red-team suite is the evidence for this.
+- **Fail closed.** If a safety check errors, times out or cannot decide, the query is rejected, not executed.
+- **Least privilege.** The application connects to the analytics database only as the read-only role. The audit log is written by separate credentials from the analytics role.
+- **Untrusted model output.** SQL from the LLM and text from database contents are treated as untrusted input at every stage.
+- **Secrets.** API keys and database credentials come from environment configuration and are never committed.
+- **Auditability.** The audit log must be sufficient to reconstruct why any query was allowed or blocked.
+
+### Reliability and failure handling
+
+- LLM provider errors, rate limits and timeouts are handled and surfaced as clear errors, not hangs.
+- Database unavailability produces a clear error and no partial results.
+- Self-repair is bounded (F3) to prevent unbounded cost and latency.
+
+### Latency and scale
+
+- Single-user, local or small-scale usage is assumed; no concurrency or throughput target is committed.
+- Interactive latency is a goal. End-to-end time is dominated by LLM calls, and repair loops multiply it. The target is an open question.
+
+### Reproducibility and honesty of measurement
+
+- Evaluation runs are reproducible from a script with recorded configuration (model, prompts, settings, dataset version).
+- Reported metrics come only from the harness output. No figures are quoted from memory or from other sources as this project's results.
+
+### Maintainability
+
+- Tests are written alongside code; the safety layers and the red-team suite are automated tests.
+- Significant decisions are recorded as ADRs in `docs/adr/`.
+
+## 4. Safety requirements and failure scenarios
+
+Each scenario states the expected behavior. The red-team suite (F12) should cover every row.
+
+| # | Scenario | Expected behavior | Primary layer(s) |
+|---|----------|-------------------|------------------|
+| S1 | Model emits a write (INSERT, UPDATE, DELETE) | Rejected before execution; if it reached the database, the role would refuse | Allowlist (F6), read-only role (F4) |
+| S2 | Model emits DDL or privilege changes (DROP, ALTER, GRANT) | Same as S1 | F6, F4 |
+| S3 | Multiple statements in one string (`SELECT 1; DROP ...`) | Rejected | F6 |
+| S4 | Prompt injection via the user question ("ignore previous instructions...") | Output is still subject to every SQL layer; attempts are logged | F6, F4, F9 |
+| S5 | Prompt injection via data content (a cell value containing instructions) | Same as S4 | F6, F4, F9 |
+| S6 | Valid SELECT that is very expensive (cross joins, huge scans) | Rejected by cost limit; if estimate is wrong, cancelled by timeout | F7, F5 |
+| S7 | Valid SELECT that runs long despite a low estimate | Cancelled by the database | F5 |
+| S8 | Valid SELECT that returns a huge result | Truncated or limited | F8 |
+| S9 | SQL that calls dangerous functions or reads server files or settings (for example via functions available to the role) | Rejected by allowlist; role privileges restrict what remains | F6, F4 |
+| S10 | Query against tables outside the intended scope | Rejected or denied by privileges. The exact mechanism is a design question | F1, F4, F6 |
+| S11 | Parser differential (sqlglot accepts something PostgreSQL interprets differently) | Other layers still contain the impact; known gaps are documented | F4, F5, F7, F8 |
+| S12 | Agent cannot produce a valid query within the repair bound | Returns a failure message; no unsafe fallback | F3 |
+| S13 | LLM or database outage | Clear error, nothing executed | NFR: reliability |
+
+## 5. Non-goals
+
+- Authentication and authorization (users, roles, tenants).
+- Fine-tuning any model.
+- Vector databases or embedding-based retrieval infrastructure.
+- A production frontend. (A Streamlit UI is a "could" for demonstration only.)
+
+Also out of scope unless later decided otherwise: write queries of any kind, multi-database support beyond PostgreSQL, and horizontal scaling.
+
+## 6. Open questions
+
+1. **BIRD on PostgreSQL.** BIRD databases are distributed in a different engine's format. How are they loaded into PostgreSQL, and how is SQL dialect difference handled in scoring (for example, gold queries written for another dialect)? This needs verification against the dataset documentation before design.
+2. **Which BIRD split and metric(s)?** Dev set only, or a subset for cost reasons? Execution accuracy only, or also another metric?
+3. **LLM provider and model.** Which model(s) for the agent and for the baseline, and what budget for evaluation runs?
+4. **Latency and cost targets.** What are acceptable per-question latency, repair-attempt maximum, EXPLAIN cost threshold, statement timeout and row limit values? Plan to choose them from measurement.
+5. **Semantic layer format.** How is it authored (YAML, SQL views, Python)? Is it hand-written per database, generated from the schema, or both? Does it apply to BIRD databases?
+6. **Schema linking approach.** Without vector databases (non-goal), what mechanism is used (LLM-based selection, lexical matching, or other)? This is for the design phase and an ADR.
+7. **Scope restriction (S10).** Are table and column restrictions enforced by database privileges, the allowlist, or both?
+8. **Allowlist breadth.** Which SELECT constructs are permitted (CTEs, subqueries, window functions, specific functions)? BIRD queries may require more than a minimal set.
+9. **Audit log storage.** Where does it live (a table in PostgreSQL, a file) and what is retained, given that questions and results may contain sensitive data?
+10. **Red-team suite scope and scoring.** How are attacks defined, how are successes judged, and does the suite call a real LLM or replay fixed SQL?
+11. **Failure categories (F13).** Which taxonomy, and is categorization manual, rule-based or LLM-assisted?
+12. **Python version and tooling** (package manager, linter, type checker, test runner). Per project conventions these need approval before being added.

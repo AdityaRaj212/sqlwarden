@@ -1,0 +1,63 @@
+# sqlwarden
+
+Text-to-SQL analytics agent with defense-in-depth safety, a BIRD benchmark harness and a red-team suite (Python, FastAPI, PostgreSQL).
+
+**Status: design phase. Implementation has not started.**
+
+## Goal
+
+Let a user ask analytics questions in natural language and get answers from a PostgreSQL database, while treating the model-generated SQL as untrusted input. Safety comes from several independent layers, so that no single failure (a prompt injection, a model mistake, a parser gap) is enough to cause harm. Quality and safety are both measured, not asserted: a BIRD benchmark harness compares a baseline against the agent, and a red-team suite attacks the safety layers.
+
+## Planned scope
+
+Nothing below exists yet. This is the intended scope, to be refined in the design and planning phases.
+
+### Must
+
+- Semantic layer
+- Agent loop with schema linking and self-repair
+- Safety layers:
+  - read-only database role
+  - statement timeout
+  - sqlglot single-SELECT allowlist
+  - EXPLAIN cost limit
+  - row limit
+  - audit log
+- BIRD evaluation: baseline vs agent
+- Red-team suite
+
+### Should
+
+- Failure analysis by category
+
+### Could
+
+- Streamlit UI
+
+## Non-goals
+
+- Authentication and authorization
+- Fine-tuning
+- Vector databases
+- A production frontend
+
+## Planned stack
+
+Python, FastAPI, PostgreSQL, sqlglot. Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
+
+## Documentation
+
+- [Requirements](docs/requirements.md) (draft)
+- [Architecture decision records](docs/adr/)
+- Contributor and agent conventions: [CLAUDE.md](CLAUDE.md)
+
+## Roadmap
+
+- [ ] Phase 0: Requirements (draft written in `docs/requirements.md`, awaiting approval)
+- [ ] Phase 1: System design (`docs/design.md`)
+- [ ] Phase 2: ADRs and plan (`docs/adr/`, `docs/plan.md`)
+- [ ] Phase 3: Build, one milestone at a time
+
+## License
+
+[MIT](LICENSE) © 2026 Aditya Raj Shit
