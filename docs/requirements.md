@@ -1,6 +1,6 @@
 # Requirements
 
-Status: **draft, Phase 0**. Not yet approved. Nothing described here is implemented.
+Status: **approved, Phase 0**. Nothing described here is implemented.
 
 ## 1. Goal
 
@@ -103,6 +103,15 @@ Each scenario states the expected behavior. The red-team suite (F12) should cove
 Also out of scope unless later decided otherwise: write queries of any kind, multi-database support beyond PostgreSQL, and horizontal scaling.
 
 ## 6. Open questions
+
+Decided at the start of Phase 1:
+
+- Question 1 and the dataset part of question 2: evaluate on **BIRD Mini-Dev, PostgreSQL version**.
+- Provider part of question 3: **Google Gemini API**. Model and budget are still open.
+- Authoring part of question 5: semantic files are **generated, then hand-edited**.
+- Mode part of question 10: **both** fixed hostile SQL and live-agent attacks.
+
+Proposed answers to most of the rest are in [design.md](design.md), pending approval. The original questions are kept below.
 
 1. **BIRD on PostgreSQL.** BIRD databases are distributed in a different engine's format. How are they loaded into PostgreSQL, and how is SQL dialect difference handled in scoring (for example, gold queries written for another dialect)? This needs verification against the dataset documentation before design.
 2. **Which BIRD split and metric(s)?** Dev set only, or a subset for cost reasons? Execution accuracy only, or also another metric?

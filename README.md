@@ -43,18 +43,19 @@ Nothing below exists yet. This is the intended scope, to be refined in the desig
 
 ## Planned stack
 
-Python, FastAPI, PostgreSQL, sqlglot. Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
+Python, FastAPI, PostgreSQL, sqlglot, Google Gemini API, evaluated on BIRD Mini-Dev (PostgreSQL). Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
 
 ## Documentation
 
-- [Requirements](docs/requirements.md) (draft)
+- [Requirements](docs/requirements.md) (approved)
+- [System design](docs/design.md) (draft)
 - [Architecture decision records](docs/adr/)
 - Contributor and agent conventions: [CLAUDE.md](CLAUDE.md)
 
 ## Roadmap
 
-- [ ] Phase 0: Requirements (draft written in `docs/requirements.md`, awaiting approval)
-- [ ] Phase 1: System design (`docs/design.md`)
+- [x] Phase 0: Requirements (`docs/requirements.md`)
+- [ ] Phase 1: System design (draft written in `docs/design.md`, awaiting approval)
 - [ ] Phase 2: ADRs and plan (`docs/adr/`, `docs/plan.md`)
 - [ ] Phase 3: Build, one milestone at a time
 
