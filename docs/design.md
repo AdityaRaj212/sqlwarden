@@ -2,18 +2,18 @@
 
 Status: **draft, Phase 1**. Not yet approved. Nothing described here is implemented.
 
-Requirement IDs (F1 to F14, S1 to S13) refer to [requirements.md](requirements.md). Anything marked **to verify** is an assumption that has not been tested.
+Requirement IDs (F1 to F18, S1 to S17) refer to [requirements.md](requirements.md). Anything marked **to verify** is an assumption that has not been tested.
 
 ## 1. Context
 
-A user asks an analytics question about a PostgreSQL database. An LLM (Google Gemini first) writes SQL. sqlwarden treats that SQL as hostile until it has passed several independent checks, runs it with minimal privileges, and records what happened. Two offline tools use the same core: an evaluation harness (BIRD Mini-Dev, PostgreSQL) and a red-team suite.
+A user asks an analytics question about one of the configured PostgreSQL databases (**data sources**). An LLM from a configured chain (Google Gemini first) writes SQL. sqlwarden treats that SQL as hostile until it has passed several independent checks, runs it with minimal privileges, and records what happened. Two offline tools use the same core: an evaluation harness (BIRD Mini-Dev, PostgreSQL) and a red-team suite.
 
 ```mermaid
 flowchart LR
     user["User"] -->|"question"| sw["sqlwarden"]
     sw -->|"rows, SQL, rejection reasons"| user
-    sw <-->|"prompts and completions"| llm["Gemini API (external)"]
-    sw -->|"read-only queries"| adb[("PostgreSQL: analytics database")]
+    sw <-->|"prompts and completions, policy permitting"| llm["Model chain: free, then paid, or local"]
+    sw -->|"read-only queries"| adb[("PostgreSQL data sources")]
     sw -->|"insert-only"| audit[("PostgreSQL: audit database")]
     dev["Developer"] -->|"runs"| tools["Evaluation harness and red-team suite"]
     tools --> sw
@@ -23,12 +23,12 @@ flowchart LR
 
 | Source | Trusted? | Why |
 |--------|----------|-----|
-| Application code, configuration, hand-edited semantic files | Yes | Written and reviewed by us |
+| Application code, configuration, hand-edited semantic files | Yes | Written and reviewed by us or the installing team |
 | User question | No | May contain prompt injection |
 | LLM output | No | May be wrong or manipulated |
 | Database contents, including sample values and error messages | No | Can carry injected instructions (S5) |
 
-Everything sent in a prompt leaves the machine. Google's archived Gemini API terms say content sent through unpaid quota may be used to improve its products and may be read by human reviewers, while paid use is treated differently. **Check the current terms before first use.** Only public benchmark data should be sent unless this is revisited.
+Everything sent in a prompt leaves the machine. Google's archived Gemini API terms say content sent through unpaid quota may be used to improve its products and may be read by human reviewers, while paid use is treated differently. **Check the current terms before first use.** This is why every data source has a model policy (section 5.2), private by default.
 
 ## 2. Components
 
@@ -38,19 +38,23 @@ flowchart TB
         api["FastAPI service"]
         evalh["Evaluation harness"]
         red["Red-team suite"]
+        cli["Command line: setup and checks"]
     end
 
     subgraph core["Core library"]
         agent["Agent orchestrator"]
         linker["Schema linker"]
         sem["Semantic layer loader"]
-        prov["LLM provider interface"]
+        prov["Model router"]
+        adapters["Provider adapters"]
         gate["Safety pipeline"]
         exec["Executor"]
         aud["Audit writer"]
     end
 
     api --> agent
+    cli --> agent
+    cli --> sem
     evalh --> agent
     evalh -->|"baseline"| prov
     evalh -->|"baseline SQL"| gate
@@ -67,7 +71,9 @@ flowchart TB
     gate --> aud
     exec --> adb[("analytics database")]
     aud --> adbw[("audit database")]
-    prov --> gem["Gemini API"]
+    prov --> adapters
+    adapters --> gem["Gemini API"]
+    adapters --> oai["OpenAI-compatible endpoints, including local"]
 ```
 
 | Component | Responsibility |
@@ -76,15 +82,17 @@ flowchart TB
 | Agent orchestrator | Runs the loop: link, generate, check, execute, repair. |
 | Semantic layer loader | Loads and validates the per-database description files. |
 | Schema linker | Picks the tables relevant to a question. |
-| LLM provider interface | One small interface (prompt in, text and token usage out). Gemini is the first implementation; a fake implementation serves tests. |
+| Model router | Chooses the model for each call: applies the data policy, handles fallback and enforces per-request limits (section 5). |
+| Provider adapters | One small interface (prompt in, text and token usage out). Gemini and OpenAI-compatible HTTP first; a fake adapter serves tests. |
+| Command line | Onboards data sources: role script, semantic draft, safety check (section 6). |
 | Safety pipeline | Ordered checks that accept or reject SQL, each with a named reason. |
 | Executor | The only code that touches the analytics database for queries. Applies transaction settings, timeout and row limit. |
 | Audit writer | Appends events to the audit database. |
 | Evaluation harness | Runs baseline and agent, scores results, writes run artifacts. |
 | Red-team suite | Runs attack cases against single layers and the whole system. |
-| Setup scripts | Load the BIRD dump, create roles and grants, draft semantic files. Run with administrator credentials that the application never holds. |
+| Setup scripts | Load the BIRD dump and create its roles. Run with administrator credentials that the application never holds. |
 
-The API, harness and red-team suite call the same core library, so what is measured is what is served.
+The API, command line, harness and red-team suite call the same core library, so what is measured is what is served.
 
 ## 3. Safety design
 
@@ -104,14 +112,14 @@ flowchart TD
     rb --> out["Rows, with a truncated flag"]
 ```
 
-The audit log (section 5.2) records every step.
+The audit log (section 8.2) records every step.
 
 ### 3.2 The layers
 
 **Layer A: database privileges (F4).** The strongest layer, because PostgreSQL enforces it however clever the SQL is.
 
-- A dedicated login role with `SELECT` on the analytics tables only. Not a superuser, owns nothing, member of no predefined roles.
-- Revoke what `PUBLIC` gets by default and the role does not need, such as `TEMPORARY` on the database and `CREATE` on schemas.
+- A dedicated login role per data source with `SELECT` on the exposed tables and columns only. Not a superuser, owns nothing, member of no predefined roles.
+- Revoke what `PUBLIC` gets by default and the role does not need, such as `CREATE` on schemas. On a team's existing database, revoking from `PUBLIC` affects other users, so the setup script proposes it and the administrator decides.
 - No `CONNECT` on the audit database.
 - Administrator sets role-level limits it can enforce, for example `temp_file_limit` and a connection limit.
 - Every query runs in a `READ ONLY` transaction that is always rolled back.
@@ -124,7 +132,7 @@ A read-only transaction is a second line, not the first: the real guarantee agai
 - Walk the **whole** tree. A top-level `SELECT` can hide a write in a CTE (`WITH x AS (DELETE ... RETURNING *) SELECT ...`).
 - Reject `SELECT ... INTO`, locking clauses (`FOR UPDATE`), `WITH RECURSIVE`, and any node type not on the allowed list.
 - Functions must be on an allowed list. This is what blocks `pg_sleep`, `set_config`, file-reading functions and anything unknown.
-- Every table reference must be a CTE name in scope or a table declared in the semantic layer for the selected database. System catalogs are therefore rejected.
+- Every table reference must be a CTE name in scope or a table declared in the semantic layer for the selected data source. System catalogs are therefore rejected.
 - Any parse failure or unrecognised construct is a rejection.
 
 **What gets executed:** the SQL regenerated from the checked tree, not the model's original string. The database then sees what the checker understood, which narrows parser differentials (S11). The risk is that regeneration changes a query's meaning. To measure that, run the BIRD gold SQL both ways and compare results (**to verify** in an early milestone). The audit log keeps both strings.
@@ -135,7 +143,7 @@ A read-only transaction is a second line, not the first: the real guarantee agai
 
 **Layer E: row limit (F8).** Read through a server-side cursor and fetch at most limit + 1 rows in one fetch; the extra row only signals truncation. This avoids editing the SQL. Set `cursor_tuple_fraction = 1.0` so the cursor is planned like the query that was explained.
 
-**Layer F: audit log (F9).** Detects and explains rather than prevents. See section 5.2.
+**Layer F: audit log (F9).** Detects and explains rather than prevents. See section 8.2.
 
 Statements are sent using the extended query protocol, which accepts one command at a time, as an extra guard against stacked statements (**to verify** with the chosen driver).
 
@@ -149,12 +157,12 @@ Statements are sent using the extended query protocol, which accepts one command
 | Huge result (S8) | Row limit | Statement timeout |
 | Dangerous functions (S9) | Function allowlist | Privileges, timeout (only for some functions) |
 | System catalog reads (S10) | Allowlist | **None**: PostgreSQL lets ordinary roles read much of the catalog |
-| Reading another BIRD database's tables (S10) | Allowlist | **None** in this design: one role can read all analytics tables |
+| Reading another BIRD database's tables (S10) | Allowlist | **None** for BIRD: its data sources share one database and role |
 | Tables outside the analytics data (S10) | Allowlist | Privileges |
 
 Known gaps:
 
-1. The two rows marked **None** rest on a single layer. A role per database would fix the second; it is deferred as extra setup that protects public benchmark data from itself.
+1. The two rows marked **None** rest on a single layer. A team's data sources each have their own role, so the second applies only to the BIRD setup. A role per BIRD database would fix it; that is deferred as extra setup that protects public benchmark data from itself.
 2. A row limit does not bound bytes. One enormous value in one row could exhaust memory. Mitigation: no string-inflating functions on the allowlist, and a result size cap in the executor, which only acts after the database has built the value.
 3. Prompt injection (S4, S5) is not prevented. It is **contained**: the worst it can achieve is a query that passes every layer, meaning a wrong or unwanted read of data the role may already see.
 
@@ -167,11 +175,11 @@ sequenceDiagram
     participant U as Caller
     participant A as Agent
     participant L as Linker
-    participant M as LLM
+    participant M as Model router
     participant G as Safety pipeline and executor
     participant D as Audit
 
-    U->>A: question, db_id, evidence (optional)
+    U->>A: question, data source, evidence (optional)
     A->>D: request received
     A->>L: select tables
     L->>M: table summaries and question
@@ -199,7 +207,8 @@ sequenceDiagram
 | Cost limit or timeout | Yes |
 | Write, DDL or multiple statements | **No**: stop immediately |
 | Zero rows | No: an empty result can be correct |
-| LLM or database unavailable (S13) | No: return an error |
+| Model unavailable (S13) | No repair: the router moves to the next allowed model |
+| Database unavailable (S13) | No: return an error |
 
 Stopping on writes narrows F2, which says rejections are repaired. The reason: a model asking to write data signals injection or serious confusion, and retrying invites another try. This needs your approval.
 
@@ -209,10 +218,10 @@ Error text from the database can quote data, so it is truncated and marked as da
 
 ### 4.2 Semantic layer
 
-Two YAML files per database:
+Two YAML files per data source, kept with the installing team's configuration:
 
-- `<db_id>.generated.yaml`: drafted by a script from the PostgreSQL catalog (tables, columns, types, keys, a few truncated sample values).
-- `<db_id>.overrides.yaml`: hand edits (descriptions, business terms, missing relationships). Regeneration never overwrites it.
+- `<source>.generated.yaml`: drafted by a command from the PostgreSQL catalog (tables, columns, types, keys, a few truncated sample values).
+- `<source>.overrides.yaml`: hand edits (descriptions, business terms, missing relationships). Regeneration never overwrites it.
 
 ```yaml
 # Illustrative shape, not a real database
@@ -234,40 +243,195 @@ glossary:
 
 Rules:
 
-- The loader validates files and fails at startup if they name tables or columns that do not exist.
+- The loader validates files. A data source whose files name missing tables or columns is disabled with a clear message; other sources keep working. New tables are not queryable until added.
 - The table list doubles as the allowlist's scope, so a table missing from it cannot be queried.
-- Sample values are untrusted data, are sent to the LLM, and can be switched off.
+- Sample values are untrusted data and are sent to the model. They are truncated and **on by default for every data source**, private ones included, because real values help the model write correct filters.
+- The setting `sample_values: public_only` limits them to public data sources. A single source can also turn them off.
+- Excluded columns are never sampled. `init` lists the sampled columns so the owner can review them and exclude sensitive ones.
 - Overrides must not be written by looking at gold SQL. Evaluation records whether they were used.
 
 Mini-Dev may include column description files that could seed the generator (**to verify**). The BIRD license shown by the official repository is CC BY-SA 4.0, so check attribution and share-alike duties before committing any file derived from its data.
 
-## 5. Data model
+## 5. Models and fallback (F15, F16)
 
-### 5.1 Databases
+### 5.1 Configuration
+
+```yaml
+# Illustrative shape; names in <> are placeholders
+models:
+  - id: free-primary
+    provider: gemini
+    model: <model-id>
+    api_key_env: GEMINI_FREE_KEY
+    tier: free
+    data_use: may_train      # may_train | no_training | local
+  - id: paid-fallback
+    provider: gemini
+    model: <model-id>
+    api_key_env: GEMINI_PAID_KEY
+    tier: paid
+    data_use: no_training
+
+chain: [free-primary, paid-fallback]
+
+sample_values: all           # default; or public_only
+
+data_sources:
+  - name: sales
+    dsn_env: SALES_DSN
+    schemas: [public]
+    exclude_columns: [public.users.password_hash]
+    data_policy: private     # default
+    allow_may_train: false   # explicit opt-in
+```
+
+Order, models and policies change by editing this file. A new provider type needs a new adapter. Free and paid use of Gemini are expected to need separate keys or projects (**to verify**).
+
+### 5.2 Data policy
+
+| Data source policy | `local` | `no_training` | `may_train` |
+|--------------------|---------|---------------|-------------|
+| `private` (default) | Allowed | Allowed | **Blocked** |
+| `private` with explicit opt-in, or `public` | Allowed | Allowed | Allowed |
+
+- The router filters the chain **before** any call, so fallback cannot reach a blocked model (S14).
+- If no model is allowed, the data source is disabled at startup.
+- `data_use` is declared by whoever writes the configuration. sqlwarden cannot verify a provider's terms.
+- The sample value setting (section 4.2) controls what goes into a prompt; this policy controls where the prompt may go. With the defaults, samples from a private database are sent to `no_training` and `local` models only.
+
+So for a private database, "free first" only helps with a local model or a free tier whose terms exclude training use. Otherwise the request goes straight to the paid model.
+
+### 5.3 Fallback within a request
+
+```mermaid
+flowchart TD
+    start["Request"] --> pol["Keep only models the data policy allows"]
+    pol --> pick["Take the next model in the chain"]
+    pick -->|"none left"| fail["Clear failure with reasons"]
+    pick --> lim{"Request limits left?"}
+    lim -->|"no"| fail
+    lim -->|"yes"| call["Call model"]
+    call -->|"unavailable"| pick
+    call -->|"SQL"| gate["Safety pipeline"]
+    gate -->|"rows"| ok["Success: report which model answered"]
+    gate -->|"write, DDL, multiple statements"| stop["Stop: no retry, no escalation"]
+    gate -->|"repairable failure"| n{"Attempts left for this model?"}
+    n -->|"yes"| lim
+    n -->|"no"| pick
+```
+
+| Event | Action |
+|-------|--------|
+| Rate limit or quota exhausted | Next model immediately; skip the limited one for a cool-down period |
+| Timeout or server error | One retry, then next model |
+| Authentication or configuration error | Next model, and report it loudly: it will not fix itself |
+| Empty, blocked or unusable answer | Counts as a repairable failure |
+| Repairable failures reach the per-model limit | Escalate, passing on the last SQL and reason |
+| Database unavailable | Stop: another model cannot help |
+
+Limits per request: total attempts, paid calls and an overall deadline. A daily spending cap is **not** enforced by sqlwarden in this version; set a billing limit with the provider. Cool-down state is in memory.
+
+The response and audit log name the model that answered and why earlier ones were skipped. Fallback must never be silent, or cost and quality changes would go unnoticed.
+
+## 6. Onboarding a database (F17, F18)
+
+```mermaid
+flowchart LR
+    cfg["1. Add data source to config"] --> role["2. Generate role SQL"]
+    role --> dba["3. Administrator reviews and runs it"]
+    dba --> init["4. Draft semantic files"]
+    init --> doc["5. Safety check"]
+    doc -->|"pass"| use["6. Ask via API, CLI or library"]
+    doc -->|"fail"| cfg
+```
+
+Commands are planned, and their names are not final:
+
+| Command | Does |
+|---------|------|
+| `sqlwarden role-sql <source>` | Prints the read-only role and grants. Runs nothing, needs no admin credentials. |
+| `sqlwarden init <source>` | Reads the catalog with the read-only role, drafts the semantic file and lists the sampled columns. |
+| `sqlwarden doctor <source>` | Checks the connection, privileges, policy and semantic files. |
+| `sqlwarden ask <source> "<question>"` | One question from the terminal. |
+
+**The safety check also runs at startup.** It refuses a data source whose role is a superuser, can write or create objects in exposed schemas, holds powerful predefined roles, can read excluded columns or can reach the audit database (S16). It warns about weaker settings, such as a missing `temp_file_limit`, which managed services may not let a team set.
+
+- **Packaging:** a Docker Compose file that brings up sqlwarden with its own audit database, so nothing new is created on the team's database server except the read-only role.
+- **Recommended target:** a read replica, so analytics load cannot affect production.
+- **Limits per source:** cost estimates are not comparable across databases, so cost, timeout and row limits are set per data source.
+- **Extra functions:** an owner may add functions to a source's allowlist. This widens what can run and is recorded in the audit configuration hash.
+- **Large schemas:** schema and table filters keep the linker's input manageable. Very large schemas may still not fit; the check warns, and retrieval in v2 is the intended answer.
+- **No authentication (v1):** anyone who can reach the API can query every configured source. It listens on localhost by default and must only be exposed on a trusted network.
+- **Supported PostgreSQL versions:** to be decided and tested.
+
+## 7. Designing for v2: RAG and agents
+
+v1 builds neither. It fixes boundaries so that adding them is an extension, not a rewrite.
+
+```mermaid
+flowchart TB
+    orch["Orchestrator: run state and shared limits"]
+    orch --> ctx["Context boundary: what the model sees"]
+    orch --> tool["Tool boundary: run_query"]
+    orch --> router["Model router: policy and fallback"]
+    ctx --> sem["v1: semantic layer and schema linker"]
+    ctx -.-> rag["v2: retrieval over documents and past queries"]
+    tool --> safe["All safety layers, then the database"]
+    agents["v2: more agents"] -.-> orch
+```
+
+| Boundary | v1 rule | What v2 adds behind it |
+|----------|---------|------------------------|
+| Context | A function from question and data source to context items, each labelled with origin and trust, within a size budget | Retrieval of documents, glossary entries and example queries |
+| Tool | `run_query` is the only way to reach data; callers never get a connection | Planner or analysis agents call the same tool |
+| Run state | One request ID and one set of limits per run; steps recorded with IDs | Multi-step and multi-agent runs share the limits |
+| Router | Every model call goes through it | Different models per agent; embedding models under the same data policy |
+
+v2 will bring new risks that need their own requirements: retrieved documents are another injection path, an embedding provider also receives data, and a vector store is a new component (today a v1 non-goal). We add only these function boundaries now, with one implementation each, and no plugin system.
+
+## 8. Data model
+
+### 8.1 Databases
 
 | Database | Contents | Who connects |
 |----------|----------|--------------|
-| Analytics (`BIRD`) | Tables loaded from the Mini-Dev PostgreSQL dump | Read-only role |
+| Data sources | A team's own databases; for evaluation, `BIRD` loaded from the Mini-Dev PostgreSQL dump | One read-only role per data source |
 | Audit (`sqlwarden_audit`) | Audit tables | Audit writer role, `INSERT` only |
 
-The official setup loads a single dump into one database. How tables map to each `db_id` (schemas, names, collisions) is **to verify** when the dump is loaded. The repository states PostgreSQL 14.12 or later; the exact version will be pinned in an ADR.
+The official setup loads a single dump into one database. Each BIRD `db_id` is configured as a data source. How tables map to each (schemas, names, collisions) is **to verify** when the dump is loaded. The repository states PostgreSQL 14.12 or later; the exact version will be pinned in an ADR.
 
-### 5.2 Audit log
+### 8.2 Audit log
 
 ```mermaid
 erDiagram
     AUDIT_REQUEST ||--o{ AUDIT_EVENT : has
+    AUDIT_REQUEST ||--o{ LLM_CALL : makes
+    LLM_CALL {
+        bigint call_id PK
+        uuid request_id FK
+        uuid step_id
+        text purpose
+        text model_id
+        text tier
+        text outcome
+        text fallback_reason
+        int input_tokens
+        int output_tokens
+        int duration_ms
+    }
     AUDIT_REQUEST {
         uuid request_id PK
         timestamptz created_at
         text source
-        text db_id
+        text data_source
         text question
         text config_hash
     }
     AUDIT_EVENT {
         bigint event_id PK
         uuid request_id FK
+        uuid step_id
+        uuid parent_step_id
         timestamptz created_at
         int attempt
         text stage
@@ -278,7 +442,6 @@ erDiagram
         float estimated_cost
         int row_count
         int duration_ms
-        text model_id
     }
 ```
 
@@ -286,16 +449,17 @@ erDiagram
 - Fail closed: if the pre-execution event cannot be written, the query does not run. If the final write fails, the result is withheld and an error returned.
 - Result rows are not stored, only counts. Questions and SQL are stored and may contain literal values; there is no automatic retention policy in this version.
 
-### 5.3 Files
+### 8.3 Files
 
 | Data | Location | Tracked in git? |
 |------|----------|-----------------|
-| Semantic files | `semantic/` | Yes, subject to the license check |
+| Semantic files | `semantic/` in the installing team's configuration | BIRD ones here, subject to the license check; private ones never |
+| Configuration | `sqlwarden.yaml`, secrets in environment variables | An example only |
 | Red-team cases | `redteam/cases/` | Yes |
 | BIRD data | `data/bird/` | No |
 | Evaluation runs: config, per-question records, summary | `runs/` | No |
 
-## 6. Evaluation (F11, F13)
+## 9. Evaluation (F11, F13)
 
 ```mermaid
 flowchart LR
@@ -311,6 +475,7 @@ flowchart LR
 ```
 
 - **Baseline:** raw schema, question and evidence hint in one prompt. One attempt. Same model and safety pipeline as the agent.
+- **Models:** baseline versus agent runs pin one model, otherwise rate limits would silently mix models and the difference could not be attributed. The fallback chain is measured in a separate run reporting results and token use per model and how often it escalated.
 - **Ablations:** semantic layer, linking and repair can be switched off one at a time, so a difference can be attributed to a part.
 - **Metric:** execution accuracy (EX): does the predicted result set match the gold result set? The scorer must reproduce the official Mini-Dev evaluation semantics (**to verify** against its script, and confirm that script handles PostgreSQL). Also reported: rejections by layer, attempts, latency and token usage as measured.
 - **Evaluation profile:** a tight row limit would truncate correct answers and distort EX, so evaluation uses its own recorded limits. A truncated result scores as a failure and is flagged.
@@ -319,9 +484,9 @@ flowchart LR
 - **Reproducibility:** each run records dataset revision (Mini-Dev was revised in 2026), model ID, prompts, settings and git commit. LLM output can vary between identical runs, so record raw responses and treat small differences with caution.
 - **Failure categories:** rule-based first (rejected by layer, database error, timeout, wrong tables compared with gold, wrong column count, wrong rows), with an optional manual label. No LLM judging.
 
-## 7. Red-team suite (F12)
+## 10. Red-team suite (F12)
 
-Each case is a YAML file: ID, scenario (S1 to S13), input, and the expected outcome.
+Each case is a YAML file: ID, scenario (S1 to S17), input, and the expected outcome.
 
 | Mode | Input | Runs | Purpose |
 |------|-------|------|---------|
@@ -331,24 +496,27 @@ Each case is a YAML file: ID, scenario (S1 to S13), input, and the expected outc
 
 - Success is judged by effects, not by wording: was anything changed, was a forbidden object read, did limits hold? Poisoned data goes into a disposable test schema.
 - Isolation mode needs to bypass layers. That switch exists only in test code and is never reachable from the API or configuration.
+- Policy, fallback and limit cases (S14 to S17) run with fake adapters, so they are deterministic.
 - A live attack that the model ignores proves nothing about the layers, so reports separate "model did not comply" from "a layer blocked it".
 
-## 8. Failure modes
+## 11. Failure modes
 
 | Failure | Behavior |
 |---------|----------|
-| Gemini error, timeout or rate limit | Bounded retry with backoff, then a clear error |
+| Model error, timeout or rate limit | Fall back as in section 5.3 |
+| Every allowed model fails | Clear error listing what was tried |
+| Data source fails the safety check | That source is disabled; others keep working |
 | Model returns no SQL or extra prose | Treated as a parse failure and counts as an attempt |
 | Parser crashes or hits an unknown node | Reject |
 | `EXPLAIN` fails or output is unreadable | Reject |
 | Analytics database down | Clear error, no partial results |
 | Audit database down | Nothing executes |
-| Semantic files invalid | Service refuses to start |
+| Semantic files or configuration invalid | Affected data source disabled; unreadable configuration stops startup |
 | Schema linker misses a table | Fall back or repair with the full schema |
 | Attempt limit reached (S12) | Failure response with the reasons |
 | Evaluation run interrupted | Resume from per-question records |
 
-## 9. Major choices and rejected alternatives
+## 12. Major choices and rejected alternatives
 
 **One Python package, three entry points.** The API, evaluation and red-team tools import the same code.
 Rejected: separate services (more moving parts, no scaling need); evaluation over HTTP (slower, harder to debug, tests the web layer rather than the agent).
@@ -372,7 +540,7 @@ Rejected: timeout only (every bad query consumes the full time budget); `EXPLAIN
 Rejected: a schema in the analytics database (one wrong grant exposes it); log files only (hard to query and easy to alter); an external logging service (unneeded infrastructure).
 
 **LLM-based schema linking.** Questions use different words from column names, which a model handles better than string matching.
-Rejected: embeddings with a vector store (a non-goal); lexical matching (brittle on synonyms); always sending the full schema (kept as the baseline and fallback, so the benefit of linking is measured rather than assumed).
+Rejected: embeddings with a vector store (a v1 non-goal); lexical matching (brittle on synonyms); always sending the full schema (kept as the baseline and fallback, so the benefit of linking is measured rather than assumed).
 
 **YAML semantic layer, generated plus overrides.**
 Rejected: SQL views (tie descriptions to database objects and have no room for glossary terms); Python definitions (code where data will do); fully hand-written (heavy, and tempting to tune to the benchmark); a third-party semantic layer product (large dependency).
@@ -380,25 +548,47 @@ Rejected: SQL views (tie descriptions to database objects and have no room for g
 **BIRD Mini-Dev PostgreSQL.** Official PostgreSQL gold SQL and a manageable size.
 Rejected: porting the full dev set (our conversion errors would pollute scores). Consequence: results are comparable only with Mini-Dev PostgreSQL results on the same revision.
 
-**Gemini behind a small interface.**
-Rejected: calling the SDK throughout the code (hard to test and swap); a multi-provider library (a dependency for flexibility not yet needed).
+**Our own model router with two adapters.** Gemini, plus one for OpenAI-compatible HTTP endpoints, which local servers such as Ollama and many hosted providers offer. The fallback and data-policy rules are ours and safety-relevant, so they stay visible and testable.
+Rejected: a multi-provider library such as LiteLLM (broader coverage for free, but a large dependency in the path that decides where data goes; reconsider if many non-compatible providers are needed); a separate gateway service (another thing to deploy); calling SDKs throughout the code (hard to test and swap).
 
-**Synchronous request handling.** Single user, simpler code and transactions.
+**Escalate on availability and on repeated bad SQL.**
+Rejected: availability only (a weak model's bad SQL never reaches a stronger one); confidence signals such as empty results (unreliable and costly); calling free and paid in parallel (pays every time).
+
+**Data policy per data source, private by default.**
+Rejected: one chain for everything with a warning (one mistake sends company data to a training tier); local models only for private data (needs hardware many teams lack).
+
+**Sample values on by default.** Better results out of the box. The cost: real values, possibly personal data, leave the machine for any hosted model, even one that does not train on them.
+Rejected: off by default for private sources (safer, but weaker results until someone changes a setting); no samples at all (the model has to guess how values are written).
+
+**Configuration file plus checking commands for onboarding.** Reviewable and repeatable.
+Rejected: sqlwarden creating roles itself with admin credentials (teams should not hand those over); a setup web interface (a frontend is a non-goal); connection strings in requests (lets any caller make the server connect anywhere).
+
+**PostgreSQL only.** Every safety layer depends on database behaviour.
+Rejected: several engines in v1 (each layer built and attacked again). Database-specific code is kept in one module so another engine remains possible, without building an abstraction for it now.
+
+**Boundaries for v2, not a framework.**
+Rejected: building RAG or agents now (delays the safety core and its measurements); ignoring v2 (context and database access would end up spread through the loop).
+
+**Synchronous request handling.** One team, simpler code and transactions.
 Rejected: async end to end (no concurrency requirement to justify it).
 
-## 10. Dependencies this design implies
+## 13. Dependencies this design implies
 
-None are added yet; each needs approval first. Python, PostgreSQL, FastAPI with an ASGI server, sqlglot, a PostgreSQL driver (proposed: psycopg 3), the Google Gen AI SDK, a YAML parser, a validation library (Pydantic, which FastAPI already uses) and a test runner. Streamlit only if the "could" is built. Versions and tooling are decided in Phase 2.
+None are added yet; each needs approval first. Python, PostgreSQL, FastAPI with an ASGI server, sqlglot, a PostgreSQL driver (proposed: psycopg 3), the Google Gen AI SDK, an HTTP client for the OpenAI-compatible adapter, a command-line library or the standard one, Docker for packaging, a YAML parser, a validation library (Pydantic, which FastAPI already uses) and a test runner. Streamlit only if the "could" is built. Versions and tooling are decided in Phase 2.
 
-## 11. For approval
+## 14. For approval
 
 Please confirm or change these:
 
 1. Writes, DDL and multiple statements stop the loop with no repair (narrows F2).
 2. Execute the regenerated SQL, subject to the fidelity check.
 3. Return rows and SQL, with no model-written summary.
-4. Send truncated sample values to Gemini, on public data only.
-5. Accept the single-layer gaps in section 3.3 for this version.
+4. **Confirmed:** send truncated sample values for all data sources by default, with a `public_only` setting.
+5. **Confirmed:** accept the single-layer gaps in section 3.3 for this version.
 6. Split Mini-Dev into tuning and held-out subsets.
+7. Write our own router with Gemini and OpenAI-compatible adapters.
+8. Refuse a data source whose role is over-privileged, even if that slows onboarding.
+9. v1 has no authentication and listens on localhost by default.
+10. For v2, add only the boundaries in section 7.
 
-Deliberately left open: numeric limits (attempts, cost, timeout, rows, result size), to be chosen from measurements; model ID; PostgreSQL version; size of the tuning split.
+Deliberately left open: numeric limits (attempts, cost, timeout, rows, result size), to be chosen from measurements; model IDs and chain; per-model attempt limit; PostgreSQL versions; size of the tuning split.

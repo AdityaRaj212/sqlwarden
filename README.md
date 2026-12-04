@@ -15,6 +15,8 @@ Nothing below exists yet. This is the intended scope, to be refined in the desig
 ### Must
 
 - Semantic layer
+- Model chain with fallback from free to paid models, with a per-database data policy
+- Connect any PostgreSQL database through one configuration file and setup checks
 - Agent loop with schema linking and self-repair
 - Safety layers:
   - read-only database role
@@ -34,27 +36,32 @@ Nothing below exists yet. This is the intended scope, to be refined in the desig
 
 - Streamlit UI
 
+### Later (v2)
+
+- Retrieval-augmented generation (RAG)
+- Additional agents
+
 ## Non-goals
 
-- Authentication and authorization
+- Authentication and authorization (in v1)
 - Fine-tuning
-- Vector databases
+- Vector databases (in v1)
 - A production frontend
 
 ## Planned stack
 
-Python, FastAPI, PostgreSQL, sqlglot, Google Gemini API, evaluated on BIRD Mini-Dev (PostgreSQL). Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
+Python, FastAPI, PostgreSQL, sqlglot, Google Gemini API first with other model providers configurable, evaluated on BIRD Mini-Dev (PostgreSQL). Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
 
 ## Documentation
 
-- [Requirements](docs/requirements.md) (approved)
+- [Requirements](docs/requirements.md) (approved; revision 2 awaiting approval)
 - [System design](docs/design.md) (draft)
 - [Architecture decision records](docs/adr/)
 - Contributor and agent conventions: [CLAUDE.md](CLAUDE.md)
 
 ## Roadmap
 
-- [x] Phase 0: Requirements (`docs/requirements.md`)
+- [x] Phase 0: Requirements (`docs/requirements.md`; revision 2 awaiting approval)
 - [ ] Phase 1: System design (draft written in `docs/design.md`, awaiting approval)
 - [ ] Phase 2: ADRs and plan (`docs/adr/`, `docs/plan.md`)
 - [ ] Phase 3: Build, one milestone at a time

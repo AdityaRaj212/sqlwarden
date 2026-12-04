@@ -1,5 +1,6 @@
-# Local, personal instructions (never tracked)
+# Local, personal instructions and notes (never tracked)
 CLAUDE.local.md
+/.local/
 
 # Secrets and local configuration
 .env

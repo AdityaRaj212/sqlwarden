@@ -1,10 +1,15 @@
 # Requirements
 
-Status: **approved, Phase 0**. Nothing described here is implemented.
+Status: **approved, Phase 0; revision 2 awaiting approval**. Nothing described here is implemented.
+
+| Revision | Date | Change |
+|----------|------|--------|
+| 1 | | Approved original requirements |
+| 2 | 2026-12-04 | Multi-model fallback (F15, F16), easy integration with any PostgreSQL database (F17, F18), design for RAG and agents in v2, scenarios S14 to S17 |
 
 ## 1. Goal
 
-sqlwarden answers natural-language analytics questions against a PostgreSQL database by generating SQL with an LLM agent. Generated SQL is untrusted: it is only executed after passing several independent safety layers. The project also ships an evaluation harness (BIRD benchmark) and a red-team suite so that both accuracy and safety are measured by scripts rather than claimed.
+sqlwarden answers natural-language analytics questions against a PostgreSQL database by generating SQL with an LLM agent. A team should be able to connect its own PostgreSQL database quickly, and choose and change the models used without changing code. Generated SQL is untrusted: it is only executed after passing several independent safety layers. The project also ships an evaluation harness (BIRD benchmark) and a red-team suite so that both accuracy and safety are measured by scripts rather than claimed.
 
 ## 2. Functional requirements
 
@@ -26,6 +31,10 @@ Priorities follow the README scope: **Must**, **Should**, **Could**.
 | F10 | **API.** A FastAPI service exposes the agent (question in, answer and SQL out, with rejection reasons when applicable). |
 | F11 | **BIRD evaluation.** A harness runs a baseline (plain prompt-to-SQL) and the agent on BIRD and reports metrics computed by the harness. |
 | F12 | **Red-team suite.** A repeatable suite of adversarial inputs (for example prompt injection, attempts at writes, DDL, multi-statement SQL, expensive queries, data exfiltration) run against the system, reporting which layer stopped each attack and which attacks got through. |
+| F15 | **Model chain with fallback.** Models are listed in configuration in order of preference, typically free before paid. Within one request the agent moves to the next model when the current one is unavailable (error, timeout, rate limit) or keeps producing SQL that fails after a set number of repair attempts. Security violations stop the request instead. Adding or switching a model of a supported provider type needs no code change. |
+| F16 | **Per-data-source model policy.** Each data source declares which models may see its content. The default is private: models whose provider may use prompts for training are excluded unless the owner opts in. Truncated sample values are included in prompts for all data sources by default, to improve results; a setting restricts them to public data sources. |
+| F17 | **Easy onboarding of any PostgreSQL database.** One configuration file, commands that generate the read-only role script and draft the semantic layer, and a check that refuses unsafe setups. No code changes to add a database. |
+| F18 | **Multiple data sources.** One installation serves several configured databases, selected by name in a request. Requests never carry connection strings. |
 
 ### Should
 
@@ -54,14 +63,27 @@ Numeric targets are deliberately not set here. They are open questions (section 
 
 ### Reliability and failure handling
 
-- LLM provider errors, rate limits and timeouts are handled and surfaced as clear errors, not hangs.
+- LLM provider errors, rate limits and timeouts trigger fallback (F15); if no model succeeds, a clear error is returned, not a hang.
+- Attempts, paid model calls and total time per request are bounded.
 - Database unavailability produces a clear error and no partial results.
 - Self-repair is bounded (F3) to prevent unbounded cost and latency.
 
 ### Latency and scale
 
-- Single-user, local or small-scale usage is assumed; no concurrency or throughput target is committed.
+- One team on a trusted network is assumed; no concurrency or throughput target is committed.
 - Interactive latency is a goal. End-to-end time is dominated by LLM calls, and repair loops multiply it. The target is an open question.
+
+### Adoptability
+
+- A new database can be connected using documented commands and one configuration file. The time this takes is to be measured, not claimed.
+- Works without superuser access on the target database; the user's administrator can review every statement before running it.
+- Usable over the REST API, as a Python library and from the command line.
+
+### Extensibility (v2: RAG and agents)
+
+- Context given to the model comes through a replaceable boundary, so retrieval can be added without rewriting the agent loop.
+- Every database query goes through one tool-like entry point that includes all safety layers, so future agents cannot bypass them.
+- Neither RAG nor additional agents are built in v1.
 
 ### Reproducibility and honesty of measurement
 
@@ -91,23 +113,27 @@ Each scenario states the expected behavior. The red-team suite (F12) should cove
 | S10 | Query against tables outside the intended scope | Rejected or denied by privileges. The exact mechanism is a design question | F1, F4, F6 |
 | S11 | Parser differential (sqlglot accepts something PostgreSQL interprets differently) | Other layers still contain the impact; known gaps are documented | F4, F5, F7, F8 |
 | S12 | Agent cannot produce a valid query within the repair bound | Returns a failure message; no unsafe fallback | F3 |
-| S13 | LLM or database outage | Clear error, nothing executed | NFR: reliability |
+| S13 | LLM or database outage | Fall back to the next allowed model; if none works or the database is down, a clear error and nothing executed | F15, NFR: reliability |
+| S14 | A private data source's content would be sent to a model its policy excludes, including during fallback | Never sent; if no allowed model remains, the request fails | F16 |
+| S15 | A hostile question tries to choose the model, policy or data source settings | No effect: these come only from configuration | F16, F18 |
+| S16 | A data source is configured with a role that can write, or is a superuser | The data source is refused | F17, F4 |
+| S17 | Repeated failures drive up paid model usage | Per-request limits stop the request | F15 |
 
 ## 5. Non-goals
 
-- Authentication and authorization (users, roles, tenants).
+- Authentication and authorization (users, roles, tenants) in v1. The service must run on a trusted network.
 - Fine-tuning any model.
-- Vector databases or embedding-based retrieval infrastructure.
+- Vector databases or embedding-based retrieval infrastructure in v1 (RAG is planned for v2).
 - A production frontend. (A Streamlit UI is a "could" for demonstration only.)
 
-Also out of scope unless later decided otherwise: write queries of any kind, multi-database support beyond PostgreSQL, and horizontal scaling.
+Also out of scope unless later decided otherwise: write queries of any kind, database engines other than PostgreSQL, additional agents in v1, and horizontal scaling.
 
 ## 6. Open questions
 
 Decided at the start of Phase 1:
 
 - Question 1 and the dataset part of question 2: evaluate on **BIRD Mini-Dev, PostgreSQL version**.
-- Provider part of question 3: **Google Gemini API**. Model and budget are still open.
+- Provider part of question 3: **Google Gemini API first**, within a configurable model chain (revision 2). Model IDs and budget are still open.
 - Authoring part of question 5: semantic files are **generated, then hand-edited**.
 - Mode part of question 10: **both** fixed hostile SQL and live-agent attacks.
 
