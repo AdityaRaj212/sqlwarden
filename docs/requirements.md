@@ -1,6 +1,6 @@
 # Requirements
 
-Status: **approved, Phase 0; revision 2 awaiting approval**. Nothing described here is implemented.
+Status: **approved, Phase 0, including revision 2**. Nothing described here is implemented.
 
 | Revision | Date | Change |
 |----------|------|--------|
@@ -133,7 +133,7 @@ Also out of scope unless later decided otherwise: write queries of any kind, dat
 Decided at the start of Phase 1:
 
 - Question 1 and the dataset part of question 2: evaluate on **BIRD Mini-Dev, PostgreSQL version**.
-- Provider part of question 3: **Google Gemini API first**, within a configurable model chain (revision 2). Model IDs and budget are still open.
+- Provider part of question 3: **Google Gemini API first**, within a configurable model chain (revision 2). Changed in Phase 2 by [ADR 0016](adr/0016-default-models-and-evaluation-model.md): free hosted and local models come first, Gemini stays as a free and a paid option, and evaluation uses a pinned local model, so it needs no budget.
 - Authoring part of question 5: semantic files are **generated, then hand-edited**.
 - Mode part of question 10: **both** fixed hostile SQL and live-agent attacks.
 

@@ -2,7 +2,7 @@
 
 Text-to-SQL analytics agent with defense-in-depth safety, a BIRD benchmark harness and a red-team suite (Python, FastAPI, PostgreSQL).
 
-**Status: design phase. Implementation has not started.**
+**Status: planning phase. Implementation has not started.**
 
 ## Goal
 
@@ -50,20 +50,21 @@ Nothing below exists yet. This is the intended scope, to be refined in the desig
 
 ## Planned stack
 
-Python, FastAPI, PostgreSQL, sqlglot, Google Gemini API first with other model providers configurable, evaluated on BIRD Mini-Dev (PostgreSQL). Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
+Python, FastAPI, PostgreSQL, sqlglot. A configurable model chain that tries free hosted models (Groq, the Gemini free tier) and a local model (Ollama) before a paid Gemini model. Evaluated on BIRD Mini-Dev (PostgreSQL) with a pinned local model. Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
 
 ## Documentation
 
-- [Requirements](docs/requirements.md) (approved; revision 2 awaiting approval)
-- [System design](docs/design.md) (draft)
-- [Architecture decision records](docs/adr/)
+- [Requirements](docs/requirements.md) (approved)
+- [System design](docs/design.md) (approved)
+- [Architecture decision records](docs/adr/) (most approved; 0001, 0005, 0010 and 0016 proposed)
+- [Build plan](docs/plan.md) (draft)
 - Contributor and agent conventions: [CLAUDE.md](CLAUDE.md)
 
 ## Roadmap
 
-- [x] Phase 0: Requirements (`docs/requirements.md`; revision 2 awaiting approval)
-- [ ] Phase 1: System design (draft written in `docs/design.md`, awaiting approval)
-- [ ] Phase 2: ADRs and plan (`docs/adr/`, `docs/plan.md`)
+- [x] Phase 0: Requirements (`docs/requirements.md`)
+- [x] Phase 1: System design (`docs/design.md`)
+- [ ] Phase 2: ADRs and plan (drafts in `docs/adr/` and `docs/plan.md`, awaiting approval)
 - [ ] Phase 3: Build, one milestone at a time
 
 ## License

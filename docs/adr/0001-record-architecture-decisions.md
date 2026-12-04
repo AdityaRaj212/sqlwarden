@@ -1,6 +1,6 @@
 # 0001. Record architecture decisions
 
-- Status: Proposed
+- Status: Approved
 - Date: 2026-10-31
 
 ## Context

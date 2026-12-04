@@ -1,12 +1,12 @@
 # System design
 
-Status: **draft, Phase 1**. Not yet approved. Nothing described here is implemented.
+Status: **approved, Phase 1** (2026-12-04). Nothing described here is implemented.
 
 Requirement IDs (F1 to F18, S1 to S17) refer to [requirements.md](requirements.md). Anything marked **to verify** is an assumption that has not been tested.
 
 ## 1. Context
 
-A user asks an analytics question about one of the configured PostgreSQL databases (**data sources**). An LLM from a configured chain (Google Gemini first) writes SQL. sqlwarden treats that SQL as hostile until it has passed several independent checks, runs it with minimal privileges, and records what happened. Two offline tools use the same core: an evaluation harness (BIRD Mini-Dev, PostgreSQL) and a red-team suite.
+A user asks an analytics question about one of the configured PostgreSQL databases (**data sources**). An LLM from a configured chain (free hosted and local models first, see [ADR 0016](adr/0016-default-models-and-evaluation-model.md)) writes SQL. sqlwarden treats that SQL as hostile until it has passed several independent checks, runs it with minimal privileges, and records what happened. Two offline tools use the same core: an evaluation harness (BIRD Mini-Dev, PostgreSQL) and a red-team suite.
 
 ```mermaid
 flowchart LR
@@ -210,7 +210,7 @@ sequenceDiagram
 | Model unavailable (S13) | No repair: the router moves to the next allowed model |
 | Database unavailable (S13) | No: return an error |
 
-Stopping on writes narrows F2, which says rejections are repaired. The reason: a model asking to write data signals injection or serious confusion, and retrying invites another try. This needs your approval.
+Stopping on writes narrows F2, which says rejections are repaired. The reason: a model asking to write data signals injection or serious confusion, and retrying invites another try.
 
 Error text from the database can quote data, so it is truncated and marked as data in the next prompt.
 
@@ -257,22 +257,35 @@ Mini-Dev may include column description files that could seed the generator (**t
 ### 5.1 Configuration
 
 ```yaml
-# Illustrative shape; names in <> are placeholders
+# Illustrative shape; defaults from ADR 0016, model IDs checked when first used
 models:
-  - id: free-primary
-    provider: gemini
-    model: <model-id>
-    api_key_env: GEMINI_FREE_KEY
+  - id: groq-free
+    provider: openai_compatible
+    base_url: https://api.groq.com/openai/v1   # to verify in M5
+    model: openai/gpt-oss-120b
+    api_key_env: GROQ_API_KEY
     tier: free
     data_use: may_train      # may_train | no_training | local
-  - id: paid-fallback
+  - id: gemini-free
     provider: gemini
-    model: <model-id>
+    model: gemini-3.8-flash
+    api_key_env: GEMINI_FREE_KEY
+    tier: free
+    data_use: may_train
+  - id: local
+    provider: openai_compatible
+    base_url: http://localhost:11434/v1        # Ollama
+    model: <Qwen2.5-Coder tag chosen in M0>
+    tier: free
+    data_use: local
+  - id: gemini-paid
+    provider: gemini
+    model: gemini-3.5-flash-lite
     api_key_env: GEMINI_PAID_KEY
     tier: paid
     data_use: no_training
 
-chain: [free-primary, paid-fallback]
+chain: [groq-free, gemini-free, local, gemini-paid]
 
 sample_values: all           # default; or public_only
 
@@ -299,7 +312,7 @@ Order, models and policies change by editing this file. A new provider type need
 - `data_use` is declared by whoever writes the configuration. sqlwarden cannot verify a provider's terms.
 - The sample value setting (section 4.2) controls what goes into a prompt; this policy controls where the prompt may go. With the defaults, samples from a private database are sent to `no_training` and `local` models only.
 
-So for a private database, "free first" only helps with a local model or a free tier whose terms exclude training use. Otherwise the request goes straight to the paid model.
+So for a private database, "free first" only helps with a local model or a free tier whose terms exclude training use. Otherwise the request goes straight to the paid model. The default chain includes a local model for this reason ([ADR 0016](adr/0016-default-models-and-evaluation-model.md)).
 
 ### 5.3 Fallback within a request
 
@@ -576,15 +589,13 @@ Rejected: async end to end (no concurrency requirement to justify it).
 
 None are added yet; each needs approval first. Python, PostgreSQL, FastAPI with an ASGI server, sqlglot, a PostgreSQL driver (proposed: psycopg 3), the Google Gen AI SDK, an HTTP client for the OpenAI-compatible adapter, a command-line library or the standard one, Docker for packaging, a YAML parser, a validation library (Pydantic, which FastAPI already uses) and a test runner. Streamlit only if the "could" is built. Versions and tooling are decided in Phase 2.
 
-## 14. For approval
-
-Please confirm or change these:
+## 14. Confirmed at approval
 
 1. Writes, DDL and multiple statements stop the loop with no repair (narrows F2).
 2. Execute the regenerated SQL, subject to the fidelity check.
 3. Return rows and SQL, with no model-written summary.
-4. **Confirmed:** send truncated sample values for all data sources by default, with a `public_only` setting.
-5. **Confirmed:** accept the single-layer gaps in section 3.3 for this version.
+4. Send truncated sample values for all data sources by default, with a `public_only` setting.
+5. Accept the single-layer gaps in section 3.3 for this version.
 6. Split Mini-Dev into tuning and held-out subsets.
 7. Write our own router with Gemini and OpenAI-compatible adapters.
 8. Refuse a data source whose role is over-privileged, even if that slows onboarding.
