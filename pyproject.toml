@@ -1,0 +1,48 @@
+[project]
+name = "sqlwarden"
+version = "0.0.0"
+description = "Text-to-SQL analytics agent with defense-in-depth safety, a BIRD benchmark harness and a red-team suite."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Aditya Raj Shit" }]
+requires-python = ">=3.14"
+dependencies = [
+    "psycopg[binary]>=3.3.9",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.10,<0.11"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+# E/W/F: pycodestyle and pyflakes; I: import order; B: likely bugs; UP: modern syntax;
+# S: security checks (bandit rules); SIM: simplifications; RUF: ruff's own rules.
+select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use plain assert, and test-only credentials for the local container.
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests", "scripts"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "db: needs the local PostgreSQL container (docker compose up -d)",
+    "bird: needs BIRD Mini-Dev downloaded and loaded",
+]

@@ -1,6 +1,6 @@
 # Build plan
 
-Status: **draft, Phase 2**. Not yet approved. No milestone has started.
+Status: **approved, Phase 2** (2026-12-04). M0 is complete (see [verification.md](verification.md)); M1 has not started.
 
 Based on [requirements.md](requirements.md), [design.md](design.md) and the records in [adr/](adr/).
 

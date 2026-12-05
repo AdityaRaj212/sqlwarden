@@ -1,6 +1,6 @@
 # System design
 
-Status: **approved, Phase 1** (2026-12-04). Nothing described here is implemented.
+Status: **approved, Phase 1** (2026-12-04). Nothing described here is implemented. Section 7.1 (MCP server, planned for v2) was added on 2026-12-05.
 
 Requirement IDs (F1 to F18, S1 to S17) refer to [requirements.md](requirements.md). Anything marked **to verify** is an assumption that has not been tested.
 
@@ -401,6 +401,21 @@ flowchart TB
 | Router | Every model call goes through it | Different models per agent; embedding models under the same data policy |
 
 v2 will bring new risks that need their own requirements: retrieved documents are another injection path, an embedding provider also receives data, and a vector store is a new component (today a v1 non-goal). We add only these function boundaries now, with one implementation each, and no plugin system.
+
+### 7.1 MCP server (planned for v2)
+
+v2 plans an MCP (Model Context Protocol) server, so MCP clients such as desktop assistants and IDEs can use sqlwarden as a tool. Nothing of it is built in v1. It would be a fourth entry point next to the API, command line and offline tools, calling the same core library, so v1 needs no MCP code. Three v1 rules keep that change small:
+
+- **Request and response types live in the core** as Pydantic models, not in the API module. MCP describes tool inputs and outputs with JSON Schema, which the same models provide.
+- **Core functions return structured results:** `ask` returns rows, SQL, rejection reasons and the model used; listing data sources returns structured data. Each can become an MCP tool unchanged.
+- **The core library never writes to standard output;** it uses logging. A local MCP server talks to its client over standard output.
+
+The existing boundaries then apply unchanged: data is reached only through `run_query`, requests cannot supply a connection string, model or policy, and the audit log's `source` field records `mcp` as the entry point.
+
+Open questions for the v2 ADR:
+- **Which tools to expose.** Exposing `ask` keeps sqlwarden's model chain and data policy in charge. Exposing `run_query` directly lets the client's model write the SQL; it still passes every safety layer, but the result rows go to a model sqlwarden does not control, outside the data policy (F16). A private data source must not be reachable that way without an explicit opt-in.
+- **Transport and authentication.** A local server over standard input and output reaches only the user's own machine. A network transport needs authentication, which v1 does not have ([ADR 0015](adr/0015-onboarding-and-no-authentication.md)).
+- **Tool descriptions and results are prompt input to the client's model,** so data returned through MCP is another injection path, as retrieved documents are.
 
 ## 8. Data model
 

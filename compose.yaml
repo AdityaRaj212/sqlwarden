@@ -1,0 +1,27 @@
+# Local development and test database. Not a deployment setup (that is milestone M6).
+# The superuser password below is for this loopback-only container; never reuse it.
+name: sqlwarden
+
+services:
+  postgres:
+    # Pinned by version and digest, so every checkout runs the same server (ADR 0003).
+    # Debian-based image: glibc collations, the same family most servers use.
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${SQLWARDEN_DEV_PG_PASSWORD:-sqlwarden_dev_only}
+      POSTGRES_DB: sqlwarden
+    ports:
+      # Loopback only, and not 5432, which a local PostgreSQL often uses.
+      - "127.0.0.1:${SQLWARDEN_DEV_PG_PORT:-54318}:5432"
+    volumes:
+      # PostgreSQL 18 images keep data under /var/lib/postgresql/<major>/.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sqlwarden"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:
