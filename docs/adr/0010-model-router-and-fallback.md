@@ -1,6 +1,6 @@
 # 0010. Own model router with fallback
 
-- Status: Approved
+- Status: Approved; adapter list partly superseded by [0017](0017-local-model-through-ollama-native-api.md) (adds an Ollama adapter)
 - Date: 2026-12-04
 
 ## Context

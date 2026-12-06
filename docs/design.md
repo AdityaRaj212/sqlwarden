@@ -1,6 +1,6 @@
 # System design
 
-Status: **approved, Phase 1** (2026-12-04). Nothing described here is implemented. Section 7.1 (MCP server, planned for v2) was added on 2026-12-05.
+Status: **approved, Phase 1** (2026-12-04). Nothing described here is implemented. Section 7.1 (MCP server, planned for v2) was added on 2026-12-05; section 5.1 follows [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) (local model through Ollama's native API).
 
 Requirement IDs (F1 to F18, S1 to S17) refer to [requirements.md](requirements.md). Anything marked **to verify** is an assumption that has not been tested.
 
@@ -83,7 +83,7 @@ flowchart TB
 | Semantic layer loader | Loads and validates the per-database description files. |
 | Schema linker | Picks the tables relevant to a question. |
 | Model router | Chooses the model for each call: applies the data policy, handles fallback and enforces per-request limits (section 5). |
-| Provider adapters | One small interface (prompt in, text and token usage out). Gemini and OpenAI-compatible HTTP first; a fake adapter serves tests. |
+| Provider adapters | One small interface (prompt in, text and token usage out). Ollama's native API, OpenAI-compatible HTTP and Gemini; a fake adapter serves tests. |
 | Command line | Onboards data sources: role script, semantic draft, safety check (section 6). |
 | Safety pipeline | Ordered checks that accept or reject SQL, each with a named reason. |
 | Executor | The only code that touches the analytics database for queries. Applies transaction settings, timeout and row limit. |
@@ -273,9 +273,10 @@ models:
     tier: free
     data_use: may_train
   - id: local
-    provider: openai_compatible
-    base_url: http://localhost:11434/v1        # Ollama
-    model: <Qwen2.5-Coder tag chosen in M0>
+    provider: ollama                           # native API, ADR 0017
+    base_url: http://localhost:11434
+    model: qwen2.5-coder:7b                    # pinned in M0
+    context_tokens: 8192                       # sent on every call; longer prompts fail
     tier: free
     data_use: local
   - id: gemini-paid

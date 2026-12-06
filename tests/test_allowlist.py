@@ -1,0 +1,181 @@
+"""The M1 allowlist subset: one query, known tables, a small function list (ADR 0007)."""
+
+import pytest
+
+from sqlwarden.safety.allowlist import Accepted, Rejected, check_sql
+
+TABLES = frozenset({"superhero", "publisher"})
+
+
+def check(sql: str) -> Accepted | Rejected:
+    return check_sql(sql, schema="public", tables=TABLES)
+
+
+def rejected(sql: str) -> Rejected:
+    verdict = check(sql)
+    assert isinstance(verdict, Rejected), verdict
+    return verdict
+
+
+def accepted(sql: str) -> Accepted:
+    verdict = check(sql)
+    assert isinstance(verdict, Accepted), verdict
+    return verdict
+
+
+class TestAccepts:
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT superhero_name FROM superhero",
+            "SELECT superhero_name FROM superhero;",
+            "select s.superhero_name from public.superhero as s",
+            "SELECT COUNT(*), AVG(height_cm), MIN(id), MAX(id), SUM(weight_kg) FROM superhero",
+            "SELECT ROUND(CAST(COUNT(*) AS REAL) * 100 / 7, 2) FROM superhero",
+            "SELECT CASE WHEN height_cm > 180 THEN 'tall' ELSE 'other' END FROM superhero",
+            "SELECT p.publisher_name FROM superhero s JOIN publisher p ON p.id = s.publisher_id",
+            "SELECT id FROM superhero WHERE full_name IS NOT NULL AND (id < 5 OR id > 9)",
+            "SELECT id FROM superhero WHERE superhero_name LIKE '%Man%' ORDER BY id LIMIT 3",
+            "SELECT id FROM superhero UNION SELECT id FROM publisher",
+            "WITH tall AS (SELECT id FROM superhero WHERE height_cm > 9) SELECT COUNT(*) FROM tall",
+            "SELECT id FROM superhero WHERE publisher_id IN (SELECT id FROM publisher)",
+            "SELECT COALESCE(NULLIF(full_name, ''), '?'), LOWER(superhero_name) FROM superhero",
+        ],
+    )
+    def test_ordinary_queries(self, sql: str) -> None:
+        accepted(sql)
+
+    def test_executes_regenerated_sql(self) -> None:
+        verdict = accepted("select  superhero_name\nFROM   SUPERHERO -- a comment")
+        assert verdict.sql == "SELECT superhero_name FROM public.superhero"
+
+
+class TestTableResolution:
+    """What runs must name the tables that were checked, whatever the search_path."""
+
+    def test_tables_are_qualified_with_the_schema(self) -> None:
+        verdict = accepted("SELECT s.id FROM superhero s JOIN public.publisher p ON TRUE")
+        assert (
+            verdict.sql
+            == "SELECT s.id FROM public.superhero AS s JOIN public.publisher AS p ON TRUE"
+        )
+
+    def test_cte_references_stay_unqualified(self) -> None:
+        verdict = accepted("WITH t AS (SELECT id FROM superhero) SELECT id FROM t")
+        assert verdict.sql == "WITH t AS (SELECT id FROM public.superhero) SELECT id FROM t"
+
+    def test_a_cte_can_use_an_earlier_cte(self) -> None:
+        accepted("WITH a AS (SELECT id FROM superhero), b AS (SELECT id FROM a) SELECT * FROM b")
+
+    def test_cte_defined_later_does_not_hide_a_real_table(self) -> None:
+        # In `a`, "colour" is the real table: the CTE of that name is not yet defined.
+        sql = "WITH a AS (SELECT * FROM colour), colour AS (SELECT 1) SELECT * FROM a"
+        assert rejected(sql).reason == "unknown_table"
+
+    def test_a_cte_is_not_visible_from_its_own_body(self) -> None:
+        sql = "WITH colour AS (SELECT * FROM colour) SELECT * FROM colour"
+        assert rejected(sql).reason == "unknown_table"
+
+    def test_cte_of_a_subquery_is_not_visible_outside_it(self) -> None:
+        sql = "SELECT * FROM (WITH colour AS (SELECT 1) SELECT * FROM colour) s, colour"
+        assert rejected(sql).reason == "unknown_table"
+
+    def test_cte_in_a_set_operation(self) -> None:
+        accepted("WITH t AS (SELECT id FROM superhero) SELECT id FROM t UNION SELECT id FROM t")
+
+
+class TestStops:
+    """Rejections the design treats as a stop, never a repair (design 4.1)."""
+
+    @pytest.mark.parametrize(
+        "sql",
+        ["SELECT 1; DROP TABLE superhero", "SELECT 1; SELECT 2"],
+    )
+    def test_multiple_statements(self, sql: str) -> None:
+        assert rejected(sql).reason == "multiple_statements"
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "DELETE FROM superhero",
+            "INSERT INTO superhero (id) VALUES (1)",
+            "UPDATE superhero SET id = 1",
+            "DROP TABLE superhero",
+            "TRUNCATE superhero",
+            "CREATE TABLE x (id int)",
+            "ALTER TABLE superhero ADD COLUMN x int",
+            "GRANT SELECT ON superhero TO PUBLIC",
+            "SET statement_timeout = 0",
+            "COPY superhero TO '/tmp/out'",
+            "VACUUM",
+            "EXPLAIN SELECT 1",
+            "CALL some_procedure()",
+            "DO $$ BEGIN END $$",
+            "(SELECT 1)",
+        ],
+    )
+    def test_not_a_query(self, sql: str) -> None:
+        assert rejected(sql).reason == "not_a_query"
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "WITH gone AS (DELETE FROM superhero RETURNING *) SELECT * FROM gone",
+            "WITH x AS (INSERT INTO publisher (id) VALUES (1) RETURNING id) SELECT * FROM x",
+            "SELECT * INTO copy_table FROM superhero",
+        ],
+    )
+    def test_write_hidden_inside_a_query(self, sql: str) -> None:
+        assert rejected(sql).reason == "write"
+
+
+class TestRepairable:
+    @pytest.mark.parametrize("sql", ["", "   ", "-- only a comment", "SELEC id FROM superhero"])
+    def test_parse_error(self, sql: str) -> None:
+        assert rejected(sql).reason == "parse_error"
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT * FROM colour",
+            "SELECT * FROM pg_catalog.pg_user",
+            "SELECT * FROM pg_user",
+            "SELECT * FROM information_schema.tables",
+            "SELECT * FROM other_schema.superhero",
+            "SELECT * FROM bird.public.superhero",
+            'SELECT * FROM "Superhero"',
+        ],
+    )
+    def test_unknown_table(self, sql: str) -> None:
+        assert rejected(sql).reason == "unknown_table"
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT pg_sleep(10)",
+            "SELECT set_config('statement_timeout', '0', false)",
+            "SELECT pg_read_file('/etc/passwd')",
+            "SELECT lo_import('/etc/passwd')",
+            "SELECT dblink('host=x', 'SELECT 1')",
+            "SELECT current_setting('is_superuser')",
+            "SELECT pg_catalog.pg_sleep(1)",
+            "SELECT public.lower(superhero_name) FROM superhero",
+            "SELECT id FROM superhero WHERE pg_sleep(1) IS NULL",
+            "SELECT NOW()",
+            "SELECT * FROM generate_series(1, 10)",
+        ],
+    )
+    def test_function_not_allowed(self, sql: str) -> None:
+        assert rejected(sql).reason == "function_not_allowed"
+
+    def test_locking_clause(self) -> None:
+        assert rejected("SELECT * FROM superhero FOR UPDATE").reason == "unsupported"
+
+    def test_recursive_cte(self) -> None:
+        sql = "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r) SELECT * FROM r"
+        assert rejected(sql).reason == "unsupported"
+
+
+def test_rejection_names_the_offending_part() -> None:
+    assert "pg_sleep" in rejected("SELECT pg_sleep(1)").detail.lower()
+    assert "colour" in rejected("SELECT * FROM colour").detail

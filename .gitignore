@@ -3,6 +3,7 @@ CLAUDE.local.md
 /.local/
 
 # Secrets and local configuration
+sqlwarden.yaml
 .env
 .env.*
 !.env.example

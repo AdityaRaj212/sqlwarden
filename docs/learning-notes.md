@@ -96,3 +96,56 @@ My guess before measuring was that 14B wouldn't fit on the GPU at all. Wrong: at
 - I used the Debian image, not Alpine. Text sorting follows the C library's collation, so a different libc could change `ORDER BY` on text, and then which rows `LIMIT` picks, and then scores.
 - Loading with `--single-transaction` and `ON_ERROR_STOP` means a failed load leaves nothing half done.
 - Database tests *fail* when the container is down instead of skipping. A silently skipped safety test is worse than a red one.
+
+## M1: First end-to-end question
+
+### The path of one question
+
+Question → schema of the source's tables (read with its own role) → prompt → model → SQL pulled out of the reply → allowlist → regenerated SQL → executor → rows. Every arrow after "model" treats the SQL as hostile. The prompt doesn't try to stop prompt injection; the layers after it do.
+
+### Test the assumption before building on it (again)
+
+The plan said: reach the local model through the OpenAI-compatible adapter. Before writing it, I sent the longest BIRD prompt through that endpoint: 2,050 of 5,245 tokens arrived, no error, and the endpoint ignored every way of setting the context. Ollama's own API sets the context per call, and with `truncate: false` an oversized prompt becomes an HTTP 400 instead of a cut. The design assumption was wrong, so I stopped and wrote ADR 0017 instead of quietly switching. A test that runs on request checks the behaviour against the real Ollama, so an upgrade can't change it under me.
+
+### "Fail loudly" beats "work quietly worse"
+
+A prompt that is too long now raises a configuration error. That's annoying, but it's honest: an evaluation can't silently score a model that saw half the schema. Same idea as the time zone and the context window in M0.
+
+### The read-only role: SQL generated, not run
+
+`roles.py` *produces* the role SQL; an administrator runs it. sqlwarden never needs admin credentials. Every statement is idempotent (`IF NOT EXISTS`, `ALTER ROLE`, `GRANT`), so running it again repairs a role that drifted. The role: login only, not superuser, `SELECT` on listed tables only, read-only by default, timeouts and `temp_file_limit` on the role itself. `temp_file_limit` can only be set by a superuser, so it can't be undone by a session, which is exactly why it lives on the role.
+
+### Defense in depth, proven layer by layer
+
+The tests send writes to the executor *directly*, without the allowlist, and they fail. Then they open a session as the role, switch off read-only mode, and try again: `permission denied`. So each database layer holds on its own, not only together. For the BIRD sources, all sharing one role, the allowlist is the only thing stopping a question from reading another database's tables. I saw it happen: the model wrote `SELECT * FROM client` for a superhero question, the role could have read it, and the allowlist refused.
+
+### Always roll back
+
+The executor ends every transaction with a rollback, even after a successful read. A query can change session settings with `set_config(..., false)`. After the rollback the change is gone; a test proves the timeout is back to the role default.
+
+### Server-side cursor: two jobs
+
+1. It uses the extended protocol, so PostgreSQL refuses a second statement (M0).
+2. `fetchmany(limit + 1)` reads at most one row more than the limit. If that extra row exists, the result is truncated and flagged. The SQL is never edited to add `LIMIT`.
+
+### The parser and the database must agree on names
+
+My first allowlist checked "is `items` one of this source's tables?" and passed `SELECT * FROM items` along unchanged. The database said `relation "items" does not exist`: PostgreSQL resolves unqualified names through `search_path`, not through my config. If the checker and the database can disagree about what a name means, an attacker can use the gap (scenario S11). Fix: the regenerated SQL names every checked table with its schema, `public.superhero`. Now what runs is exactly what was checked.
+
+### CTE scope is a security rule
+
+`WITH a AS (SELECT * FROM colour), colour AS (SELECT 1) SELECT * FROM a`: inside `a`, `colour` is the *real* table, because a CTE is only visible after it's defined. My first version treated any CTE name as safe everywhere, which would have let that query read a table outside the data source. Now I walk up from each table reference and collect only the CTEs visible at that point. I wrote the failing tests first, and they did fail, proving the hole was real.
+
+### sqlglot surprises
+
+- `AND`, `OR` and `XOR` are function classes in sqlglot. A naive "every function must be allowed" rule rejects every `WHERE a AND b`.
+- `CASE WHEN ...` contains `If` nodes; `NOW()` becomes `CurrentTimestamp`; unknown functions are `Anonymous`.
+- A write can hide inside a query: `WITH x AS (DELETE ... RETURNING *) SELECT ...` parses as a `Select` at the top. Only walking the whole tree finds the `Delete`.
+- Unquoted names fold to lower case (as in PostgreSQL), so `SUPERHERO` and `superhero` match but `"Superhero"` doesn't.
+
+### Small things
+
+- Configuration has `extra="forbid"`: a typo like `row_limt` is an error, not a silently ignored key that leaves the default in place.
+- YAML is loaded with `safe_load`; a test shows a `!!python/object` tag is refused.
+- The executor caps error text at 300 characters: database errors can quote data, which is untrusted.
+- Unit tests use a fake model and a fake HTTP transport, so they're fast and need no network.

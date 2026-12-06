@@ -1,6 +1,6 @@
 # 0016. Default models: a local model for evaluation, free hosted models first for questions
 
-- Status: Approved
+- Status: Approved; how the local model is reached is superseded by [0017](0017-local-model-through-ollama-native-api.md) (native Ollama API, not the OpenAI-compatible adapter)
 - Date: 2026-12-04
 
 ## Context

@@ -8,8 +8,15 @@ license-files = ["LICENSE"]
 authors = [{ name = "Aditya Raj Shit" }]
 requires-python = ">=3.14"
 dependencies = [
+    "httpx>=0.29.0",
     "psycopg[binary]>=3.3.9",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "sqlglot>=30.38.0",
 ]
+
+[project.scripts]
+sqlwarden = "sqlwarden.cli:main"
 
 [dependency-groups]
 dev = [
@@ -32,17 +39,21 @@ target-version = "py314"
 select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-# Tests use plain assert, and test-only credentials for the local container.
-"tests/**" = ["S101", "S105", "S106"]
+# Tests use plain assert and test-only credentials for the local container, and build
+# hostile SQL from constants on purpose.
+"tests/**" = ["S101", "S105", "S106", "S608"]
 
 [tool.mypy]
 strict = true
 files = ["src", "tests", "scripts"]
+plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+# Tests that call a real model run only on request: uv run pytest -m model
+addopts = "-ra --strict-markers -m 'not model'"
 markers = [
     "db: needs the local PostgreSQL container (docker compose up -d)",
     "bird: needs BIRD Mini-Dev downloaded and loaded",
+    "model: calls a running Ollama with the pinned model; run with -m model",
 ]

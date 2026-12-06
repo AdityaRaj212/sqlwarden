@@ -1,6 +1,6 @@
 # Build plan
 
-Status: **approved, Phase 2** (2026-12-04). M0 is complete (see [verification.md](verification.md)); M1 has not started.
+Status: **approved, Phase 2** (2026-12-04). M0 and M1 are complete (see [verification.md](verification.md)); M2 has not started. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05.
 
 Based on [requirements.md](requirements.md), [design.md](design.md) and the records in [adr/](adr/).
 
@@ -64,7 +64,7 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 - Script creating the read-only role.
 - Executor: read-only transaction, timeouts, cursor row limit, rollback.
 - Minimal allowlist: one query statement, known tables, a very small function list.
-- Provider interface with fake and OpenAI-compatible adapters; the local model through Ollama.
+- Provider interface with fake and Ollama adapters; the local model through Ollama's native API ([ADR 0017](adr/0017-local-model-through-ollama-native-api.md)).
 - Single-attempt flow: schema, prompt, SQL, check, run.
 
 **Acceptance criteria**
@@ -151,7 +151,7 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 **Goal:** free first, paid or local when needed, never against policy.
 
 **Tasks**
-- Gemini adapter; hosted models of the default chain (ADR 0016) in the example configuration.
+- Gemini and OpenAI-compatible adapters (ADR 0017); hosted models of the default chain (ADR 0016) in the example configuration.
 - Router: policy filter, fallback table, cool-down, per-request limits.
 - Model call records in the audit log; responses name the model used.
 - Cases for S14, S15 and S17.
@@ -166,7 +166,7 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 
 **Test plan:** fake adapters that raise rate limits, timeouts, bad output and authentication errors; policy tests over every combination of source policy and `data_use`.
 
-**New dependencies:** Google Gen AI SDK.
+**New dependencies:** Google Gen AI SDK (httpx is already present from M1).
 
 **Needed from the owner:** Groq and Gemini API keys (free tier, and paid for the last model), and confirmation that their current terms have been read.
 

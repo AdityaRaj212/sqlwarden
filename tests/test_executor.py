@@ -1,0 +1,142 @@
+"""The executor and the read-only role, against PostgreSQL (M1 acceptance criteria).
+
+SQL here goes to the executor directly, with no allowlist in front, to show what the
+database layers stop on their own.
+"""
+
+from collections.abc import Iterator
+
+import psycopg
+import pytest
+
+from sqlwarden.config import Limits
+from sqlwarden.executor import QueryFailure, QueryResult, connect, run_query
+from tests.conftest import READER_ROLE, TEST_SCHEMA
+
+pytestmark = pytest.mark.db
+
+ITEMS = f"{TEST_SCHEMA}.items"
+
+
+@pytest.fixture
+def conn(reader_dsn: str) -> Iterator[psycopg.Connection]:
+    with connect(reader_dsn) as c:
+        yield c
+
+
+def ok(outcome: QueryResult | QueryFailure) -> QueryResult:
+    assert isinstance(outcome, QueryResult), outcome
+    return outcome
+
+
+def failed(outcome: QueryResult | QueryFailure) -> QueryFailure:
+    assert isinstance(outcome, QueryFailure), outcome
+    return outcome
+
+
+def test_returns_rows_and_column_names(conn: psycopg.Connection) -> None:
+    result = ok(run_query(conn, f"SELECT id, name FROM {ITEMS} ORDER BY id", Limits()))
+    assert result.columns == ("id", "name")
+    assert result.rows == [(1, "apple"), (2, "pear"), (3, "plum")]
+    assert not result.truncated
+
+
+def test_large_result_is_truncated_and_flagged(conn: psycopg.Connection) -> None:
+    result = ok(run_query(conn, "SELECT generate_series(1, 50)", Limits(row_limit=10)))
+    assert len(result.rows) == 10
+    assert result.truncated
+
+
+def test_result_of_exactly_the_limit_is_not_flagged(conn: psycopg.Connection) -> None:
+    result = ok(run_query(conn, "SELECT generate_series(1, 10)", Limits(row_limit=10)))
+    assert len(result.rows) == 10
+    assert not result.truncated
+
+
+def test_slow_query_is_cancelled(conn: psycopg.Connection) -> None:
+    failure = failed(run_query(conn, "SELECT pg_sleep(5)", Limits(statement_timeout_ms=200)))
+    assert failure.kind == "timeout"
+    assert failure.duration_ms < 2_000
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"INSERT INTO {ITEMS} VALUES (9, 'fig')",
+        f"UPDATE {ITEMS} SET name = 'x'",
+        f"DELETE FROM {ITEMS}",
+        f"CREATE TABLE {TEST_SCHEMA}.new_table (x int)",
+        "CREATE TEMP TABLE scratch (x int)",
+    ],
+)
+def test_writes_sent_to_the_executor_are_refused(conn: psycopg.Connection, sql: str) -> None:
+    failure = failed(run_query(conn, sql, Limits()))
+    assert failure.kind == "database_error"
+
+
+def test_stacked_statements_are_refused(conn: psycopg.Connection) -> None:
+    failure = failed(run_query(conn, f"SELECT 1; DELETE FROM {ITEMS}", Limits()))
+    assert "multiple commands" in failure.message
+
+
+def test_tables_not_granted_cannot_be_read(conn: psycopg.Connection) -> None:
+    failure = failed(run_query(conn, f"SELECT * FROM {TEST_SCHEMA}.secrets", Limits()))
+    assert "permission denied" in failure.message
+
+
+def test_session_changes_are_rolled_back(conn: psycopg.Connection) -> None:
+    # A query that tries to switch off the timeout for the rest of the session.
+    ok(run_query(conn, "SELECT set_config('statement_timeout', '0', false)", Limits()))
+    assert conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+    row = conn.execute("SHOW statement_timeout").fetchone()
+    assert row == ("30s",)  # the role default from roles.py, not 0
+
+
+def test_database_errors_are_returned_short(conn: psycopg.Connection) -> None:
+    failure = failed(run_query(conn, "SELECT no_such_column FROM generate_series(1, 1)", Limits()))
+    assert failure.kind == "database_error"
+    assert "no_such_column" in failure.message
+    assert "\n" not in failure.message
+
+
+class TestPrivilegesAlone:
+    """Without the executor's READ ONLY transaction, the missing privileges still hold."""
+
+    @pytest.fixture
+    def writable(self, reader_dsn: str) -> Iterator[psycopg.Connection]:
+        with psycopg.connect(reader_dsn, autocommit=True) as c:
+            # Undo the role's read-only default for this session.
+            c.execute("SET default_transaction_read_only = off")
+            yield c
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            f"INSERT INTO {ITEMS} VALUES (9, 'fig')",
+            f"UPDATE {ITEMS} SET name = 'x'",
+            f"DELETE FROM {ITEMS}",
+            f"TRUNCATE {ITEMS}",
+            f"CREATE TABLE {TEST_SCHEMA}.new_table (x int)",
+            "CREATE TEMP TABLE scratch (x int)",
+            f"DROP TABLE {ITEMS}",
+        ],
+    )
+    def test_write_is_refused(self, writable: psycopg.Connection, sql: str) -> None:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            writable.execute(sql)
+
+    def test_role_has_no_special_attributes(self, writable: psycopg.Connection) -> None:
+        row = writable.execute(
+            "SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls"
+            " FROM pg_roles WHERE rolname = %s",
+            (READER_ROLE,),
+        ).fetchone()
+        assert row == (False, False, False, False, False)
+
+    def test_role_owns_nothing_in_the_schema(self, writable: psycopg.Connection) -> None:
+        row = writable.execute(
+            "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE n.nspname = %s AND pg_get_userbyid(c.relowner) = %s",
+            (TEST_SCHEMA, READER_ROLE),
+        ).fetchone()
+        assert row == (0,)

@@ -2,28 +2,28 @@
 
 Text-to-SQL analytics agent with defense-in-depth safety, a BIRD benchmark harness and a red-team suite (Python, FastAPI, PostgreSQL).
 
-**Status: planning phase. Implementation has not started.**
+**Status: early build (milestone M1 of 8).** One question can be asked from the command line against one configured data source, behind the first safety layers. Most of the scope below is still planned.
 
 ## Goal
 
 Let a user ask analytics questions in natural language and get answers from a PostgreSQL database, while treating the model-generated SQL as untrusted input. Safety comes from several independent layers, so that no single failure (a prompt injection, a model mistake, a parser gap) is enough to cause harm. Quality and safety are both measured, not asserted: a BIRD benchmark harness compares a baseline against the agent, and a red-team suite attacks the safety layers.
 
-## Planned scope
+## Scope
 
-Nothing below exists yet. This is the intended scope, to be refined in the design and planning phases.
+The intended scope of v1. Items marked *(partly built)* exist in a first form; everything else is planned. See the [roadmap](#roadmap).
 
 ### Must
 
 - Semantic layer
 - Model chain with fallback from free to paid models, with a per-database data policy
 - Connect any PostgreSQL database through one configuration file and setup checks
-- Agent loop with schema linking and self-repair
+- Agent loop with schema linking and self-repair *(partly built: one attempt, no linking or repair)*
 - Safety layers:
-  - read-only database role
-  - statement timeout
-  - sqlglot single-SELECT allowlist
+  - read-only database role *(built: generated role SQL, read-only transaction)*
+  - statement timeout *(built)*
+  - sqlglot single-SELECT allowlist *(partly built: one query, known tables, short function list)*
   - EXPLAIN cost limit
-  - row limit
+  - row limit *(built)*
   - audit log
 - BIRD evaluation: baseline vs agent
 - Red-team suite
@@ -48,13 +48,13 @@ Nothing below exists yet. This is the intended scope, to be refined in the desig
 - Vector databases (in v1)
 - A production frontend
 
-## Planned stack
+## Stack
 
-Python, FastAPI, PostgreSQL, sqlglot. A configurable model chain that tries free hosted models (Groq, the Gemini free tier) and a local model (Ollama) before a paid Gemini model. Evaluated on BIRD Mini-Dev (PostgreSQL) with a pinned local model. Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
+Python, PostgreSQL, sqlglot, psycopg, Pydantic, httpx; FastAPI is planned. A configurable model chain is planned that tries free hosted models (Groq, the Gemini free tier) and a local model (Ollama) before a paid Gemini model; today only the local model through Ollama is supported. Evaluated on BIRD Mini-Dev (PostgreSQL) with a pinned local model. Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
 
 ## Development
 
-What exists so far (milestone M0): a development database, scripts that download and load BIRD Mini-Dev, a fixed evaluation split, a local-model check, and tests. sqlwarden cannot answer questions yet.
+What exists so far (milestones M0 and M1): a development database, scripts that download and load BIRD Mini-Dev, a fixed evaluation split, a local-model check, and `sqlwarden ask`, which answers one question about one data source with a local model. There is no API, audit log, cost limit, agent loop, evaluation harness or red-team suite yet.
 
 Requirements: [uv](https://docs.astral.sh/uv/) and Docker.
 
@@ -86,7 +86,27 @@ ollama pull qwen2.5-coder:7b                              # about 4.7 GB
 uv run python scripts/model_probe.py qwen2.5-coder:7b     # context, memory and speed check
 ```
 
-Ollama's default context is too small for BIRD prompts and cuts them without an error; the probe shows this. What was checked, and what was found, is in [docs/verification.md](docs/verification.md).
+Ollama's default context is too small for BIRD prompts and cuts them without an error; the probe shows this. sqlwarden therefore uses Ollama's native API, which sets the context on every call and fails instead of cutting ([ADR 0017](docs/adr/0017-local-model-through-ollama-native-api.md)). What was checked, and what was found, is in [docs/verification.md](docs/verification.md).
+
+### Asking a question
+
+With the database loaded and Ollama running:
+
+```bash
+uv run python scripts/bird_role.py      # read-only role bird_reader (development password)
+export BIRD_READER_DSN=postgresql://bird_reader:bird_reader_dev_only@127.0.0.1:54318/bird
+uv run sqlwarden ask superhero "How many superheroes are published by Marvel Comics?" \
+    --config sqlwarden.example.yaml
+```
+
+It prints the model, the SQL that ran and the rows. What happens to a question:
+
+1. The data source must be marked `public`; private sources are refused until the data policy exists (M5).
+2. The schema of the source's configured tables is read with its read-only role and sent to the model with the question.
+3. The allowlist checks the SQL: one query; no writes anywhere in it; only the source's tables (or CTEs in scope); a short list of functions. A rejection is printed with its reason.
+4. The SQL regenerated from the checked tree, with every table qualified by its schema, runs in a read-only transaction with a statement timeout, through a server-side cursor that fetches at most the row limit plus one row. The transaction is always rolled back.
+
+Tests that call the real model run only on request: `uv run pytest -m model`.
 
 ## Documentation
 
@@ -94,7 +114,7 @@ Ollama's default context is too small for BIRD prompts and cuts them without an 
 - [System design](docs/design.md) (approved)
 - [Architecture decision records](docs/adr/) (approved)
 - [Build plan](docs/plan.md) (approved)
-- [Verification of assumptions](docs/verification.md) (M0)
+- [Verification of assumptions](docs/verification.md) (M0; M1's check is in ADR 0017)
 - [Learning notes](docs/learning-notes.md)
 - Contributor and agent conventions: [CLAUDE.md](CLAUDE.md)
 
@@ -105,7 +125,8 @@ Ollama's default context is too small for BIRD prompts and cuts them without an 
 - [x] Phase 2: ADRs and plan (`docs/adr/`, `docs/plan.md`)
 - [ ] Phase 3: Build, one milestone at a time
   - [x] M0: Foundations and checks
-  - [ ] M1: First end-to-end question
+  - [x] M1: First end-to-end question
+  - [ ] M2: Full safety pipeline and audit
 
 ## License
 

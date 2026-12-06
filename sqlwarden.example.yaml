@@ -1,0 +1,41 @@
+# Example configuration for the local development setup (milestone M1).
+# Copy to sqlwarden.yaml (ignored by git) or pass it with --config.
+#
+# Secrets are never in this file: a data source names the environment variable that
+# holds its connection string. For the BIRD reader created by scripts/bird_role.py:
+#   export BIRD_READER_DSN=postgresql://bird_reader:bird_reader_dev_only@127.0.0.1:54318/bird
+
+models:
+  - id: local
+    provider: ollama                # native API, ADR 0017
+    base_url: http://127.0.0.1:11434
+    model: qwen2.5-coder:7b         # pinned in M0 (docs/verification.md)
+    data_use: local
+    context_tokens: 8192            # sent on every call; longer prompts fail loudly
+    max_output_tokens: 1024
+    temperature: 0
+    seed: 0
+
+chain: [local]
+
+data_sources:
+  # One BIRD Mini-Dev database. Its tables share the "bird" database with the other
+  # ten, so this list is what keeps questions to superhero's tables (ADR 0006).
+  - name: superhero
+    dsn_env: BIRD_READER_DSN
+    schema: public
+    tables:
+      - alignment
+      - attribute
+      - colour
+      - gender
+      - hero_attribute
+      - hero_power
+      - publisher
+      - race
+      - superhero
+      - superpower
+    data_policy: public             # BIRD is public benchmark data (CC BY-SA 4.0)
+    limits:                         # provisional until M2 measures them
+      statement_timeout_ms: 30000
+      row_limit: 1000
