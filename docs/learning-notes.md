@@ -149,3 +149,57 @@ My first allowlist checked "is `items` one of this source's tables?" and passed 
 - YAML is loaded with `safe_load`; a test shows a `!!python/object` tag is refused.
 - The executor caps error text at 300 characters: database errors can quote data, which is untrusted.
 - Unit tests use a fake model and a fake HTTP transport, so they're fast and need no network.
+
+## M2: Full safety pipeline and audit
+
+### Deny by default, for real this time
+
+In M1 the allowlist named the dangerous things (writes, locks) and let every other node type through. Now every node type, function and data type must be on a list, and anything else is rejected. The best argument for this is a case I didn't think of: `'pg_authid'::regclass` (a cast that looks up a name in the system catalog) doesn't parse to a `DataType` at all. It parses to an `ObjectIdentifier` node. A blocklist of "dangerous types" would have missed it. An allowlist rejects it without anyone having to know it exists.
+
+### Calibrate on the tuning split, and only there
+
+The lists were widened by running the 150 tuning gold queries through the allowlist and adding what legitimate queries needed: window functions, `REPLACE`, `TO_CHAR`, `COLLATE`, set operations, plain scalar types. 146 of 150 now pass. The other 4 use `WITH RECURSIVE`, which stays rejected by design: recursion can loop until the timeout, and its cost estimate is unreliable. That costs 4 tuning questions their gold approach. I accept that and report it.
+
+### Measure the risk of your own safety measure
+
+Running regenerated SQL instead of the model's string narrows parser tricks, but it could change what a query means. So I measured it: all 500 gold queries, as written vs regenerated. The first run found 9 failures, all recursive CTEs: my CTE-visibility code assumed no recursion, because the allowlist rejects it. Regeneration still has to be correct, though. Fixed with a test; now 500 of 500 are identical. The held-out questions were used here only for regeneration, never for allowlist verdicts. That was my decision, and the reason is that regeneration is a mechanical rewrite that should preserve every query.
+
+### EXPLAIN: a cheap filter, not a guarantee
+
+`EXPLAIN` (without `ANALYZE`) asks the planner for an estimated cost without running the query. Above `max_cost`, the query is rejected. Two lessons from the red-team:
+- `pg_sleep(30)` has an estimated cost of almost nothing. The planner can't see how slow a function is. The timeout is the backstop, and the allowlist stops `pg_sleep` anyway.
+- The `EXPLAIN` text contains the model's SQL, so it's just as dangerous as running it: it goes over the extended protocol (one statement only), and the SQL comes after the option list, so it can't sneak in `ANALYZE`.
+
+### Rows aren't bytes
+
+A row limit of 1,000 doesn't stop 1,000 rows of 1 MB each. The executor now fetches in batches of 100 and counts the size as it goes, stopping once it's over `max_result_bytes`. Honest limitation: the database has already built each value, so this protects my process's memory, not the server's work.
+
+### Limits from numbers, with the rule written down
+
+Every limit cites a measurement: `max_cost` is about 10× the most expensive tuning gold query, the timeout about 19× the slowest. Writing the rule next to the number means anyone can disagree with the rule, not just the number. Limits I couldn't measure (lock timeout, temp file limit) are labelled "chosen by reasoning", not dressed up as measured.
+
+### The audit log fails closed
+
+- **Separate database, insert-only role.** The application can add rows, never read, change or delete them. A data source's role can't even connect to that database.
+- **Write before acting.** The event "the allowlist accepted this SQL" is written *before* the SQL goes to the database. If that write fails, nothing runs. If the final write fails, the result is withheld. No answer leaves without a record.
+- **The test double lives in tests/.** The library has no "audit off" switch, so the fake in-memory audit log exists only in test code.
+- **Identity columns.** The writer role inserts into tables with `GENERATED ALWAYS AS IDENTITY` keys and needs no sequence privilege; tests confirm it. It also has no `SELECT`, which is why the code never uses `INSERT ... RETURNING`.
+- **Simulating "stopped".** The audit database shares a server with the data, so to test "audit down" by hand I made PostgreSQL refuse connections to that one database. To the client that's the same as it being down.
+
+### Red-team: each layer alone
+
+Every hostile query (61 cases) runs against each layer on its own, then the whole pipeline. It's judged by effects: a fingerprint of the test schema before and after, and a canary row that must never come back. The most interesting finding is that a READ ONLY transaction alone is beaten by `SELECT 1; COMMIT; DELETE FROM items`. The `COMMIT` ends the read-only transaction and the `DELETE` runs in a fresh one, and the suite showed the rows really disappearing. The single-statement protocol and the role's privileges each stop it. That's defense in depth in one example: each layer has a hole, but the holes don't line up.
+
+Other things the per-layer table makes visible:
+- Catalog reads (`pg_user`, `pg_class`, `information_schema`) pass the privileges layer. Only the allowlist stops them.
+- A `GRANT` by a role holding no privilege on the table is an error. By a role holding the privilege without the grant option, it's only a warning, and nothing changes. My first expectation was wrong; the test caught it.
+
+### Parser differentials: probe, don't assume
+
+I tried the classic tricks where two SQL parsers might disagree: backslashes in strings, nested comments, `E''` strings, dollar quoting, `U&"\0069tems"` (Unicode escapes in names). sqlglot agreed with PostgreSQL on every one, and the exotic literal forms are rejected anyway as unlisted node types. That shows agreement on these inputs, not in general, which is why the database layers still matter.
+
+### Small things
+
+- pytest options declared in a `conftest.py` need the `--opt=value` form. With a space, pytest pre-parses the value as a test path before it has loaded the conftest.
+- `sqlglot`'s base class is `Expr`; `Expression` is a subclass. Type hints on walked nodes need `Expr`.
+- `ALTER DATABASE ... ALLOW_CONNECTIONS false` makes a database refuse new connections without stopping the server.

@@ -1,8 +1,8 @@
-"""The M1 allowlist subset: one query, known tables, a small function list (ADR 0007)."""
+"""The allowlist: one query, known tables, listed nodes, functions and types (ADR 0007)."""
 
 import pytest
 
-from sqlwarden.safety.allowlist import Accepted, Rejected, check_sql
+from sqlwarden.safety.allowlist import Accepted, Rejected, check_sql, regenerate
 
 TABLES = frozenset({"superhero", "publisher"})
 
@@ -40,6 +40,22 @@ class TestAccepts:
             "WITH tall AS (SELECT id FROM superhero WHERE height_cm > 9) SELECT COUNT(*) FROM tall",
             "SELECT id FROM superhero WHERE publisher_id IN (SELECT id FROM publisher)",
             "SELECT COALESCE(NULLIF(full_name, ''), '?'), LOWER(superhero_name) FROM superhero",
+            "SELECT id FROM superhero INTERSECT SELECT id FROM publisher",
+            "SELECT id FROM superhero EXCEPT SELECT id FROM publisher ORDER BY 1 LIMIT 2 OFFSET 1",
+            "SELECT RANK() OVER (PARTITION BY publisher_id ORDER BY height_cm DESC) FROM superhero",
+            "SELECT ROW_NUMBER() OVER (ORDER BY id) FROM superhero",
+            "SELECT EXTRACT(YEAR FROM CAST(full_name AS DATE)) FROM superhero",
+            "SELECT TO_CHAR(CAST(full_name AS TIMESTAMP), 'YYYY-MM') FROM superhero",
+            "SELECT REPLACE(full_name, 'a', 'b'), RIGHT(full_name, 3) FROM superhero",
+            "SELECT POSITION('a' IN full_name), DATE(full_name) FROM superhero",
+            'SELECT full_name COLLATE "C" FROM superhero ORDER BY 1',
+            "SELECT full_name || '!' FROM superhero WHERE full_name ILIKE 'a%'",
+            "SELECT id % 2, -id FROM superhero WHERE id BETWEEN 1 AND 3 AND id <> 2",
+            "SELECT DISTINCT publisher_id FROM superhero GROUP BY publisher_id HAVING COUNT(*) > 1",
+            "SELECT id FROM superhero WHERE EXISTS (SELECT 1 FROM publisher WHERE TRUE)",
+            "SELECT CAST(id AS BIGINT), CAST(id AS DECIMAL(12, 4)), CAST(id AS TEXT),"
+            " CAST(id AS DOUBLE PRECISION), CAST(id AS CHAR(10)), CAST(id AS INTERVAL)"
+            " FROM superhero",
         ],
     )
     def test_ordinary_queries(self, sql: str) -> None:
@@ -163,6 +179,7 @@ class TestRepairable:
             "SELECT id FROM superhero WHERE pg_sleep(1) IS NULL",
             "SELECT NOW()",
             "SELECT * FROM generate_series(1, 10)",
+            "SELECT ARRAY[1, 2]",
         ],
     )
     def test_function_not_allowed(self, sql: str) -> None:
@@ -170,6 +187,38 @@ class TestRepairable:
 
     def test_locking_clause(self) -> None:
         assert rejected("SELECT * FROM superhero FOR UPDATE").reason == "unsupported"
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            # Deny by default: each of these is an unlisted node type, not a listed danger.
+            "SELECT 'pg_authid'::regclass",
+            "SELECT CAST('pg_sleep' AS regproc)",
+            "SELECT id FROM superhero, LATERAL (SELECT 1) AS l",
+            "SELECT * FROM (VALUES (1), (2)) AS v(x)",
+            "SELECT (id, id) IN (SELECT id, id FROM publisher) FROM superhero",
+            "SELECT $1",
+            "SELECT ROW_NUMBER() OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)"
+            " FROM superhero",
+            "SELECT id FROM superhero TABLESAMPLE SYSTEM (10)",
+        ],
+    )
+    def test_node_type_not_allowed(self, sql: str) -> None:
+        assert rejected(sql).reason == "unsupported"
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT CAST(full_name AS XML) FROM superhero",
+            "SELECT full_name::pg_catalog.text FROM superhero",
+            'SELECT full_name::"Weird" FROM superhero',
+            "SELECT CAST(full_name AS JSON) FROM superhero",
+        ],
+    )
+    def test_data_type_not_allowed(self, sql: str) -> None:
+        verdict = rejected(sql)
+        assert verdict.reason == "unsupported"
+        assert "type" in verdict.detail
 
     def test_recursive_cte(self) -> None:
         sql = "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r) SELECT * FROM r"
@@ -179,3 +228,31 @@ class TestRepairable:
 def test_rejection_names_the_offending_part() -> None:
     assert "pg_sleep" in rejected("SELECT pg_sleep(1)").detail.lower()
     assert "colour" in rejected("SELECT * FROM colour").detail
+
+
+class TestRegenerate:
+    """Regeneration alone, without the checks; the fidelity script uses it (ADR 0007)."""
+
+    def test_qualifies_tables_but_not_ctes(self) -> None:
+        sql = "with t as (select id from superhero) select id from t join publisher p on true"
+        assert regenerate(sql, "public") == (
+            "WITH t AS (SELECT id FROM public.superhero)"
+            " SELECT id FROM t JOIN public.publisher AS p ON TRUE"
+        )
+
+    def test_is_what_check_sql_returns(self) -> None:
+        sql = 'SELECT "Full Name", COUNT(*) FROM Superhero GROUP BY 1 -- note'
+        assert accepted(sql).sql == regenerate(sql, "public")
+
+    def test_does_not_judge(self) -> None:
+        # Regeneration is not a check: an unknown table is qualified, not rejected.
+        assert regenerate("SELECT * FROM colour", "public") == "SELECT * FROM public.colour"
+
+    def test_recursive_cte_sees_itself(self) -> None:
+        # check_sql rejects WITH RECURSIVE, but regeneration must still not break it:
+        # in a recursive WITH every CTE of the list is visible, including its own.
+        sql = (
+            "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3)"
+            " SELECT n FROM r"
+        )
+        assert regenerate(sql, "public") == sql

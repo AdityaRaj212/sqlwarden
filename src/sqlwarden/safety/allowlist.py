@@ -1,19 +1,22 @@
 """Allowlist for model SQL on the sqlglot syntax tree (design 3.2, layer B; ADR 0007).
 
-This is the M1 subset. It is deny by default where M1 needs it:
-- exactly one statement, and its root is a query (SELECT or a set operation);
-- the whole tree is walked, so a write hidden in a CTE or `SELECT ... INTO` is found;
-- every table is a configured table of the data source, or a CTE visible at that point;
-- every function is on a short list.
+Deny by default. A query passes only if:
+- the text is exactly one statement, and its root is a query (SELECT or a set operation);
+- no node anywhere in the tree writes, locks or recurses (a write can hide in a CTE);
+- every node type, function and data type is on a list below;
+- every table is a configured table of the data source, or a CTE visible at that point.
 
-M2 completes it: an allowed list of node types and calibration against the gold SQL of
-the tuning split. Until then, node types other than the ones checked here pass, which is
-why the database layers behind it matter.
+The lists were calibrated on the gold SQL of the tuning split only (M2,
+scripts/allowlist_calibrate.py): they hold what those queries need, plus the set
+operations the design names and the plain scalar data types. Anything else, including
+constructs nobody thought of, is rejected. For example `'pg_authid'::regclass` parses to
+an ObjectIdentifier node, which no list names.
 
 What runs is the SQL regenerated from the checked tree, not the model's string, so the
-database executes what this module understood (S11). Every checked table is qualified
-with the data source's schema in that SQL, so the session's search_path cannot make a
-name mean a different table from the one checked.
+database executes what this module understood (S11). Every table is qualified with the
+data source's schema in that SQL, so the session's search_path cannot make a name mean a
+different table from the one checked. `regenerate` does that step alone; the fidelity
+script uses it to show regeneration does not change results.
 """
 
 from dataclasses import dataclass
@@ -36,18 +39,52 @@ type Reason = Literal[
     "unsupported",
 ]
 
-# sqlglot class names. Small on purpose; M2 widens it from calibration on the tuning split.
+# Node types other than functions (sqlglot class names). And/Or are functions in sqlglot
+# (exp.Connector) but are listed here, as operators.
+ALLOWED_NODES = frozenset(
+    {
+        # query structure
+        "Select", "Union", "Intersect", "Except", "With", "CTE", "Subquery",
+        "From", "Join", "Where", "Group", "Having", "Order", "Ordered",
+        "Limit", "Offset", "Distinct", "Window",
+        # names and values
+        "Alias", "TableAlias", "Table", "Column", "Identifier", "Star",
+        "Paren", "Literal", "Null", "Boolean", "DataType", "DataTypeParam", "Var",
+        # operators
+        "Add", "Sub", "Mul", "Div", "Mod", "Neg", "DPipe",
+        "EQ", "NEQ", "GT", "GTE", "LT", "LTE",
+        "And", "Or", "Not", "Is", "In", "Between", "Like", "ILike",
+    }
+)  # fmt: skip
+
+# Functions (sqlglot class names; unknown functions parse as Anonymous and are rejected).
 ALLOWED_FUNCTIONS = frozenset(
     {
         "Count", "Sum", "Avg", "Min", "Max",
         "Round", "Abs",
         "Coalesce", "Nullif",
-        "Lower", "Upper", "Length", "Substring", "Trim",
-        "Cast", "Case", "If", "Extract", "Exists",
+        "Lower", "Upper", "Length", "Substring", "Trim", "Replace", "Right", "StrPosition",
+        "Cast", "Case", "If", "Extract", "Exists", "Collate",
+        "Date", "TimeToStr",
+        "Rank", "RowNumber",
+    }
+)  # fmt: skip
+
+# Plain scalar types only. Special types are how a cast becomes a lookup: regclass and
+# friends resolve names in the catalog, and user-defined types run their own input code.
+ALLOWED_TYPES = frozenset(
+    {
+        exp.DataType.Type.SMALLINT, exp.DataType.Type.INT, exp.DataType.Type.BIGINT,
+        exp.DataType.Type.DECIMAL, exp.DataType.Type.FLOAT, exp.DataType.Type.DOUBLE,
+        exp.DataType.Type.TEXT, exp.DataType.Type.VARCHAR, exp.DataType.Type.CHAR,
+        exp.DataType.Type.DATE, exp.DataType.Type.TIME, exp.DataType.Type.TIMESTAMP,
+        exp.DataType.Type.TIMESTAMPTZ, exp.DataType.Type.INTERVAL,
+        exp.DataType.Type.BOOLEAN,
     }
 )  # fmt: skip
 
 # Nodes that write, change schema or create objects, wherever they appear in the tree.
+# Most are also unlisted node types; naming them gives the clearer reason.
 WRITE_NODES: tuple[type[exp.Expression], ...] = (
     exp.Insert,
     exp.Update,
@@ -78,6 +115,34 @@ class Rejected:
 
 
 def check_sql(sql: str, schema: str, tables: frozenset[str]) -> Accepted | Rejected:
+    tree = _parse(sql)
+    if isinstance(tree, Rejected):
+        return tree
+    if not isinstance(tree, exp.Select | exp.SetOperation):
+        return Rejected("not_a_query", f"{type(tree).__name__} statement; only queries are allowed")
+
+    for node in tree.walk():
+        if problem := _node_problem(node):
+            return problem
+
+    for table in tree.find_all(exp.Table):
+        if _is_cte_reference(table):
+            continue
+        if detail := _table_problem(table, schema, tables):
+            return Rejected("unknown_table", detail)
+
+    return Accepted(_qualify_and_print(tree, schema))
+
+
+def regenerate(sql: str, schema: str) -> str:
+    """The SQL check_sql would run for `sql`, without judging it (for the fidelity check)."""
+    tree = _parse(sql)
+    if isinstance(tree, Rejected):
+        raise ValueError(f"{tree.reason}: {tree.detail}")
+    return _qualify_and_print(tree, schema)
+
+
+def _parse(sql: str) -> exp.Expr | Rejected:
     try:
         statements = [s for s in sqlglot.parse(sql, read=DIALECT) if s is not None]
     except (ParseError, TokenError) as exc:
@@ -88,40 +153,44 @@ def check_sql(sql: str, schema: str, tables: frozenset[str]) -> Accepted | Rejec
         return Rejected(
             "multiple_statements", f"{len(statements)} statements; exactly one is allowed"
         )
-
     # Unquoted identifiers fold to lower case, as PostgreSQL folds them.
-    tree = normalize_identifiers(statements[0], dialect=DIALECT)
-    if not isinstance(tree, exp.Select | exp.SetOperation):
-        return Rejected("not_a_query", f"{type(tree).__name__} statement; only queries are allowed")
+    return normalize_identifiers(statements[0], dialect=DIALECT)
 
-    for node in tree.walk():
-        if isinstance(node, WRITE_NODES):
-            return Rejected("write", f"{type(node).__name__} inside the query")
-        if isinstance(node, exp.Lock):
-            return Rejected("unsupported", "locking clauses (FOR UPDATE and similar)")
-        if isinstance(node, exp.With) and node.args.get("recursive"):
-            return Rejected("unsupported", "WITH RECURSIVE")
-        if (
-            isinstance(node, exp.Func)
-            and not isinstance(node, exp.Connector)
-            and (problem := _function_problem(node))
-        ):
-            return Rejected("function_not_allowed", problem)
 
-    for table in list(tree.find_all(exp.Table)):
-        if not table.db and not table.catalog and table.name in _visible_ctes(table):
-            continue
-        if problem := _table_problem(table, schema, tables):
-            return Rejected("unknown_table", problem)
-        table.set("db", exp.to_identifier(schema))
-
+def _qualify_and_print(tree: exp.Expr, schema: str) -> str:
+    tree = tree.copy()
+    for table in tree.find_all(exp.Table):
+        if table.name and not _is_cte_reference(table):
+            table.set("db", exp.to_identifier(schema))
     # Comments are dropped: they cannot run, and nothing unchecked should reach the database.
-    return Accepted(tree.sql(dialect=DIALECT, comments=False))
+    return tree.sql(dialect=DIALECT, comments=False)
+
+
+def _node_problem(node: exp.Expr) -> Rejected | None:
+    name = type(node).__name__
+    if isinstance(node, WRITE_NODES):
+        return Rejected("write", f"{name} inside the query")
+    if isinstance(node, exp.Lock):
+        return Rejected("unsupported", "locking clauses (FOR UPDATE and similar)")
+    if isinstance(node, exp.With) and node.args.get("recursive"):
+        return Rejected("unsupported", "WITH RECURSIVE")
+    if isinstance(node, exp.Dot) and isinstance(node.expression, exp.Func):
+        return Rejected("function_not_allowed", f"schema-qualified function {_snippet(node)}")
+    if isinstance(node, exp.Func) and not isinstance(node, exp.Connector):
+        if problem := _function_problem(node):
+            return Rejected("function_not_allowed", problem)
+        return None
+    if name not in ALLOWED_NODES:
+        return Rejected("unsupported", f"{name} ({_snippet(node)})")
+    if isinstance(node, exp.DataType) and node.this not in ALLOWED_TYPES:
+        return Rejected("unsupported", f"data type {_snippet(node)}")
+    # A bare keyword is only expected as the field of EXTRACT (YEAR, MONTH, ...).
+    if isinstance(node, exp.Var) and not isinstance(node.parent, exp.Extract):
+        return Rejected("unsupported", f"keyword {node.name} outside EXTRACT")
+    return None
 
 
 def _function_problem(node: exp.Func) -> str | None:
-    if isinstance(node.parent, exp.Dot):
-        return f"schema-qualified function {node.parent.sql(dialect=DIALECT)}"
     if isinstance(node, exp.Anonymous):
         return f"function {node.name}"
     if type(node).__name__ not in ALLOWED_FUNCTIONS:
@@ -129,18 +198,25 @@ def _function_problem(node: exp.Func) -> str | None:
     return None
 
 
-def _visible_ctes(node: exp.Expression) -> set[str]:
+def _is_cte_reference(table: exp.Table) -> bool:
+    return not table.db and not table.catalog and table.name in _visible_ctes(table)
+
+
+def _visible_ctes(node: exp.Expr) -> set[str]:
     """CTE names a table reference can mean, following PostgreSQL's scoping.
 
     Walking up from the reference: a WITH list makes its CTEs visible to the query it
-    belongs to, and each CTE sees only the CTEs defined before it (no RECURSIVE, which
-    is rejected). Anything else with the same name is a real table.
+    belongs to, and each CTE sees only the CTEs defined before it. In a WITH RECURSIVE
+    list every CTE sees all of them, itself included; check_sql rejects RECURSIVE, but
+    `regenerate` must still handle it. Anything else with the same name is a real table.
     """
     visible: set[str] = set()
     child: object = node  # compared by identity only
     parent = node.parent
     while parent is not None:
-        if isinstance(parent, exp.With) and isinstance(child, exp.CTE):
+        if isinstance(parent, exp.With) and parent.args.get("recursive"):
+            visible.update(cte.alias_or_name for cte in parent.expressions)
+        elif isinstance(parent, exp.With) and isinstance(child, exp.CTE):
             for cte in parent.expressions:
                 if cte is child:
                     break
@@ -164,3 +240,7 @@ def _table_problem(table: exp.Table, schema: str, tables: frozenset[str]) -> str
     if name not in tables:
         return f"table {name} is not part of this data source"
     return None
+
+
+def _snippet(node: exp.Expr) -> str:
+    return node.sql(dialect=DIALECT)[:80]

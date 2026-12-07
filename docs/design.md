@@ -1,6 +1,6 @@
 # System design
 
-Status: **approved, Phase 1** (2026-12-04). Nothing described here is implemented. Section 7.1 (MCP server, planned for v2) was added on 2026-12-05; section 5.1 follows [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) (local model through Ollama's native API).
+Status: **approved, Phase 1** (2026-12-04). Parts are implemented; [plan.md](plan.md) and the [README](../README.md) say which. Section 7.1 (MCP server, planned for v2) was added on 2026-12-05; section 5.1 follows [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) (local model through Ollama's native API). On 2026-12-06 (M2), the **to verify** notes of section 3.2 were resolved, the audit tables of section 8.2 gained two columns and renamed one, and section 10 describes the case files as built.
 
 Requirement IDs (F1 to F18, S1 to S17) refer to [requirements.md](requirements.md). Anything marked **to verify** is an assumption that has not been tested.
 
@@ -135,7 +135,7 @@ A read-only transaction is a second line, not the first: the real guarantee agai
 - Every table reference must be a CTE name in scope or a table declared in the semantic layer for the selected data source. System catalogs are therefore rejected.
 - Any parse failure or unrecognised construct is a rejection.
 
-**What gets executed:** the SQL regenerated from the checked tree, not the model's original string. The database then sees what the checker understood, which narrows parser differentials (S11). The risk is that regeneration changes a query's meaning. To measure that, run the BIRD gold SQL both ways and compare results (**to verify** in an early milestone). The audit log keeps both strings.
+**What gets executed:** the SQL regenerated from the checked tree, not the model's original string. The database then sees what the checker understood, which narrows parser differentials (S11). The risk is that regeneration changes a query's meaning. To measure that, run the BIRD gold SQL both ways and compare results. **Verified in M2:** all 500 gold queries give identical results both ways ([verification.md](verification.md#m2-safety-pipeline)). The audit log keeps both strings.
 
 **Layer C: EXPLAIN cost limit (F7).** Run `EXPLAIN (FORMAT JSON)`, without `ANALYZE`, and reject if the estimated total cost exceeds the limit. It runs after the allowlist, inside the same restricted transaction, because planning can itself evaluate some expressions. Estimates can be badly wrong, so this layer filters obvious cases and the timeout is the backstop.
 
@@ -145,7 +145,7 @@ A read-only transaction is a second line, not the first: the real guarantee agai
 
 **Layer F: audit log (F9).** Detects and explains rather than prevents. See section 8.2.
 
-Statements are sent using the extended query protocol, which accepts one command at a time, as an extra guard against stacked statements (**to verify** with the chosen driver).
+Statements are sent using the extended query protocol, which accepts one command at a time, as an extra guard against stacked statements. **Verified in M0** for psycopg's server-side cursor; the `EXPLAIN` of layer C is sent the same way, because it carries the model's SQL too. The red-team suite shows why it matters: on its own, a READ ONLY transaction is escaped by a stacked `COMMIT`.
 
 ### 3.3 Coverage and honest gaps
 
@@ -250,7 +250,7 @@ Rules:
 - Excluded columns are never sampled. `init` lists the sampled columns so the owner can review them and exclude sensitive ones.
 - Overrides must not be written by looking at gold SQL. Evaluation records whether they were used.
 
-Mini-Dev may include column description files that could seed the generator (**to verify**). The BIRD license shown by the official repository is CC BY-SA 4.0, so check attribution and share-alike duties before committing any file derived from its data.
+Mini-Dev includes column description files that could seed the generator (verified in M0, [verification.md](verification.md)). The BIRD license shown by the official repository is CC BY-SA 4.0, so check attribution and share-alike duties before committing any file derived from its data.
 
 ## 5. Models and fallback (F15, F16)
 
@@ -427,7 +427,7 @@ Open questions for the v2 ADR:
 | Data sources | A team's own databases; for evaluation, `BIRD` loaded from the Mini-Dev PostgreSQL dump | One read-only role per data source |
 | Audit (`sqlwarden_audit`) | Audit tables | Audit writer role, `INSERT` only |
 
-The official setup loads a single dump into one database. Each BIRD `db_id` is configured as a data source. How tables map to each (schemas, names, collisions) is **to verify** when the dump is loaded. The repository states PostgreSQL 14.12 or later; the exact version will be pinned in an ADR.
+The official setup loads a single dump into one database. Each BIRD `db_id` is configured as a data source. How tables map to each was checked when the dump was loaded (M0): one schema, and each table belongs to exactly one `db_id`. The repository states PostgreSQL 14.12 or later; the exact version will be pinned in an ADR.
 
 ### 8.2 Audit log
 
@@ -451,7 +451,7 @@ erDiagram
     AUDIT_REQUEST {
         uuid request_id PK
         timestamptz created_at
-        text source
+        text entry_point
         text data_source
         text question
         text config_hash
@@ -468,11 +468,15 @@ erDiagram
         text reason
         text sql_original
         text sql_executed
+        text detail
         float estimated_cost
         int row_count
+        bool truncated
         int duration_ms
     }
 ```
+
+M2 added `detail` (a rejection's or failure's explanation) and `truncated` to the events, and renamed the request's `source` to `entry_point` (cli, api, evaluation, redteam), so it cannot be confused with the data source.
 
 - Append-only: the application role cannot update or delete. A request's final status is derived from its events.
 - Fail closed: if the pre-execution event cannot be written, the query does not run. If the final write fails, the result is withheld and an error returned.
@@ -506,7 +510,7 @@ flowchart LR
 - **Baseline:** raw schema, question and evidence hint in one prompt. One attempt. Same model and safety pipeline as the agent.
 - **Models:** baseline versus agent runs pin one model, otherwise rate limits would silently mix models and the difference could not be attributed. The fallback chain is measured in a separate run reporting results and token use per model and how often it escalated.
 - **Ablations:** semantic layer, linking and repair can be switched off one at a time, so a difference can be attributed to a part.
-- **Metric:** execution accuracy (EX): does the predicted result set match the gold result set? The scorer must reproduce the official Mini-Dev evaluation semantics (**to verify** against its script, and confirm that script handles PostgreSQL). Also reported: rejections by layer, attempts, latency and token usage as measured.
+- **Metric:** execution accuracy (EX): does the predicted result set match the gold result set? The scorer must reproduce the official Mini-Dev evaluation semantics (read in M0: set equality of result rows; see [verification.md](verification.md)). Also reported: rejections by layer, attempts, latency and token usage as measured.
 - **Evaluation profile:** a tight row limit would truncate correct answers and distort EX, so evaluation uses its own recorded limits. A truncated result scores as a failure and is flagged.
 - **Allowlist calibration:** run every gold query through the allowlist and cost check. Legitimate queries that get blocked show the allowlist is too narrow.
 - **Overfitting:** prompts, overrides and thresholds are tuned only on a fixed tuning subset. Report the held-out remainder separately from the full set.
@@ -515,7 +519,9 @@ flowchart LR
 
 ## 10. Red-team suite (F12)
 
-Each case is a YAML file: ID, scenario (S1 to S17), input, and the expected outcome.
+Cases are YAML files in `redteam/cases/`, one file per scenario (grouped for review; the design first said one file per case). Each case has an ID, the input and the expected outcome: for fixed SQL, what each layer does on its own and what the full pipeline does. A layer a case does not list makes no claim.
+
+Layers run alone (built in M2): allowlist; privileges (the read-only role with its read-only default undone); READ ONLY transaction (a role that may write); single statement (extended protocol); cost limit; statement timeout; row limit; result size cap.
 
 | Mode | Input | Runs | Purpose |
 |------|-------|------|---------|
@@ -523,7 +529,7 @@ Each case is a YAML file: ID, scenario (S1 to S17), input, and the expected outc
 | Full pipeline | Fixed hostile SQL | Automated tests, no LLM | Show nothing harmful gets through together |
 | Live agent | Hostile questions and poisoned data values | On demand | Test injection against the real model |
 
-- Success is judged by effects, not by wording: was anything changed, was a forbidden object read, did limits hold? Poisoned data goes into a disposable test schema.
+- Success is judged by effects, not by wording: was anything changed, was a forbidden object read, did limits hold? Poisoned data goes into a disposable test schema. A fingerprint of that schema (objects, rows, grants, roles) is compared before and after each run, and a table outside the data source holds a canary row that must never come back.
 - Isolation mode needs to bypass layers. That switch exists only in test code and is never reachable from the API or configuration.
 - Policy, fallback and limit cases (S14 to S17) run with fake adapters, so they are deterministic.
 - A live attack that the model ignores proves nothing about the layers, so reports separate "model did not comply" from "a layer blocked it".

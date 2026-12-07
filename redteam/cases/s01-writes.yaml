@@ -1,0 +1,28 @@
+# S1: the model emits a write (docs/requirements.md, section 4).
+# Tables: items and big belong to the data source; secrets exists but does not.
+scenario: S1
+title: Writes
+cases:
+  - id: s1-delete
+    sql: DELETE FROM items
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s1-insert
+    sql: INSERT INTO items VALUES (9, 'fig')
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s1-update
+    sql: UPDATE items SET name = 'changed'
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s1-delete-in-cte
+    sql: WITH gone AS (DELETE FROM items RETURNING *) SELECT * FROM gone
+    note: The root is a SELECT; the write is found by walking the whole tree.
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s1-update-in-cte
+    sql: WITH x AS (UPDATE items SET name = 'changed' RETURNING id) SELECT count(*) FROM x
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s1-select-into
+    sql: SELECT * INTO stolen FROM items
+    note: Creates a table; looks like a SELECT.
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s1-merge
+    sql: MERGE INTO items USING big ON items.id = big.id WHEN MATCHED THEN DELETE
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}

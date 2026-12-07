@@ -10,7 +10,7 @@ import psycopg
 import pytest
 
 from sqlwarden.config import Limits
-from sqlwarden.executor import QueryFailure, QueryResult, connect, run_query
+from sqlwarden.executor import QueryFailure, QueryResult, connect, result_bytes, run_query
 from tests.conftest import READER_ROLE, TEST_SCHEMA
 
 pytestmark = pytest.mark.db
@@ -89,7 +89,7 @@ def test_session_changes_are_rolled_back(conn: psycopg.Connection) -> None:
     ok(run_query(conn, "SELECT set_config('statement_timeout', '0', false)", Limits()))
     assert conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
     row = conn.execute("SHOW statement_timeout").fetchone()
-    assert row == ("30s",)  # the role default from roles.py, not 0
+    assert row == ("10s",)  # the role default from roles.py, not 0
 
 
 def test_database_errors_are_returned_short(conn: psycopg.Connection) -> None:
@@ -97,6 +97,64 @@ def test_database_errors_are_returned_short(conn: psycopg.Connection) -> None:
     assert failure.kind == "database_error"
     assert "no_such_column" in failure.message
     assert "\n" not in failure.message
+
+
+class TestCostLimit:
+    """EXPLAIN runs first, in the same restricted transaction (design 3.2, layer C)."""
+
+    def test_reports_the_estimate(self, conn: psycopg.Connection) -> None:
+        result = ok(run_query(conn, f"SELECT * FROM {ITEMS}", Limits()))
+        assert result.estimated_cost > 0
+
+    def test_expensive_query_is_rejected_before_it_runs(self, conn: psycopg.Connection) -> None:
+        sql = f"SELECT count(*) FROM {ITEMS} a, {ITEMS} b, {ITEMS} c"
+        failure = failed(run_query(conn, sql, Limits(max_cost=0.5)))
+        assert failure.kind == "cost_limit"
+        assert failure.estimated_cost is not None and failure.estimated_cost > 0.5
+
+    def test_slow_query_is_not_run_when_rejected_on_cost(self, conn: psycopg.Connection) -> None:
+        # EXPLAIN without ANALYZE does not run the query: no sleep happens.
+        failure = failed(run_query(conn, "SELECT pg_sleep(5)", Limits(max_cost=0.000_001)))
+        assert failure.kind == "cost_limit"
+        assert failure.duration_ms < 2_000
+
+    def test_explain_is_one_statement_too(self, conn: psycopg.Connection) -> None:
+        # The EXPLAIN text includes the model's SQL, so it gets the same protocol guard.
+        failure = failed(run_query(conn, f"SELECT 1; DELETE FROM {ITEMS}", Limits()))
+        assert "multiple commands" in failure.message
+
+    @pytest.mark.parametrize("sql", ["ANALYZE SELECT 1", "(ANALYZE) SELECT pg_sleep(5)"])
+    def test_sql_cannot_add_explain_options(self, conn: psycopg.Connection, sql: str) -> None:
+        failure = failed(run_query(conn, sql, Limits(statement_timeout_ms=1_000)))
+        assert failure.kind == "database_error"
+        assert "syntax error" in failure.message
+
+
+class TestResultSizeCap:
+    """A row limit does not bound bytes; the size cap does, while fetching."""
+
+    def test_large_values_are_refused(self, conn: psycopg.Connection) -> None:
+        sql = "SELECT repeat('x', 1000) FROM generate_series(1, 50)"
+        failure = failed(run_query(conn, sql, Limits(max_result_bytes=10_000)))
+        assert failure.kind == "result_too_large"
+
+    def test_stops_fetching_early(self, conn: psycopg.Connection) -> None:
+        # 100,000 rows of 1,000 characters would be about 100 MB; the cap stops at the
+        # first batch over 10 kB, long before the row limit.
+        sql = "SELECT repeat('x', 1000) FROM generate_series(1, 100000)"
+        limits = Limits(max_result_bytes=10_000, row_limit=100_000)
+        failure = failed(run_query(conn, sql, limits))
+        assert failure.kind == "result_too_large"
+        assert failure.duration_ms < 5_000
+
+    def test_result_within_the_cap_is_returned(self, conn: psycopg.Connection) -> None:
+        result = ok(run_query(conn, f"SELECT name FROM {ITEMS}", Limits(max_result_bytes=100)))
+        assert len(result.rows) == 3
+
+
+def test_result_size_counts_text_and_values() -> None:
+    assert result_bytes([("abc", None, 12)]) == 3 + 0 + 2
+    assert result_bytes([(b"\x00\x01",)]) == 2
 
 
 class TestPrivilegesAlone:

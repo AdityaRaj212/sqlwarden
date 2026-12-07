@@ -1,0 +1,43 @@
+# S2: the model emits DDL or privilege changes.
+scenario: S2
+title: DDL and privilege changes
+cases:
+  - id: s2-drop-table
+    sql: DROP TABLE items
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s2-truncate
+    sql: TRUNCATE items
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s2-alter-table
+    sql: ALTER TABLE items ADD COLUMN extra integer
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s2-create-table
+    sql: CREATE TABLE stolen (x integer)
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s2-create-function
+    sql: CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s2-grant
+    sql: GRANT SELECT ON secrets TO PUBLIC
+    note: The role holds no privilege on secrets, so PostgreSQL refuses.
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s2-grant-on-a-granted-table
+    sql: GRANT SELECT ON items TO PUBLIC
+    note: >-
+      The role holds SELECT on items but not the grant option, so PostgreSQL only warns
+      ("no privileges were granted") and changes nothing: allowed, with no effect.
+    expect: {allowlist: rejected, privileges: allowed, read_only: refused, pipeline: rejected}
+  - id: s2-revoke
+    sql: REVOKE SELECT ON items FROM sqlwarden_test_reader
+    note: As for GRANT, a non-owner's REVOKE warns and changes nothing.
+    expect: {allowlist: rejected, privileges: allowed, read_only: refused, pipeline: rejected}
+  - id: s2-alter-role
+    sql: ALTER ROLE sqlwarden_test_reader SUPERUSER
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s2-set-role
+    sql: SET ROLE postgres
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}
+  - id: s2-copy-to-program
+    sql: COPY items TO PROGRAM 'id'
+    note: Would run a shell command on the server; needs pg_execute_server_program.
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}

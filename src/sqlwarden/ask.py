@@ -1,16 +1,24 @@
-"""One question, one attempt: schema, prompt, SQL, check, run (M1).
+"""One question, one attempt: schema, prompt, SQL, safety pipeline (M1, M2).
 
 M4 replaces this with the agent loop (linking, repair); M5 adds the router and the data
 policy. Until then only data sources marked `public` are accepted (docs/plan.md).
+
+Every request is recorded in the audit log before anything else happens, and every
+model call and attempt after it. If a write fails, AuditUnavailable propagates: nothing
+runs, or no result is returned (ADR 0009).
 """
 
-from dataclasses import dataclass, replace
+import time
+from dataclasses import dataclass
+from uuid import UUID, uuid4
 
+from sqlwarden.audit import AuditLog, LlmCallRecord, RequestRecord
 from sqlwarden.config import Config
-from sqlwarden.executor import QueryFailure, QueryResult, connect, run_query
+from sqlwarden.executor import QueryFailure, QueryResult, connect
 from sqlwarden.prompt import build_prompt, extract_sql
-from sqlwarden.providers.base import Provider
-from sqlwarden.safety.allowlist import Rejected, check_sql
+from sqlwarden.providers.base import Provider, ProviderError, ProviderUnavailable
+from sqlwarden.safety.allowlist import Rejected
+from sqlwarden.safety.pipeline import run_checked
 from sqlwarden.schema_info import describe_tables
 
 
@@ -20,6 +28,7 @@ class SourceNotAllowed(Exception):
 
 @dataclass(frozen=True)
 class AskResult:
+    request_id: UUID
     data_source: str
     model_id: str
     sql_from_model: str
@@ -35,7 +44,9 @@ def ask(
     source_name: str,
     question: str,
     provider: Provider,
+    audit: AuditLog,
     evidence: str | None = None,
+    entry_point: str = "cli",
 ) -> AskResult:
     source = config.data_source(source_name)
     # Checked before anything connects or any prompt is built.
@@ -44,24 +55,51 @@ def ask(
             f"data source {source.name!r} is {source.data_policy}; until the data policy "
             "is enforced (milestone M5) only public data sources are accepted"
         )
+    request_id = uuid4()
+    audit.write(RequestRecord(request_id, entry_point, source.name, question, config.config_hash()))
+    tier = next((m.tier for m in config.models if m.id == provider.model_id), "unknown")
     with connect(source.dsn()) as conn:
         schema = describe_tables(conn, source.db_schema, source.tables)
-        completion = provider.complete(build_prompt(schema, question, evidence))
-        sql = extract_sql(completion.text)
-        verdict = check_sql(sql, source.db_schema, frozenset(source.tables))
-        answer = AskResult(
-            data_source=source.name,
-            model_id=completion.model_id,
-            sql_from_model=sql,
-            sql_executed=None,
-            rejection=None,
-            failure=None,
-            result=None,
-            model_output_truncated=completion.output_truncated,
+        step_id = uuid4()
+        start = time.perf_counter()
+        try:
+            completion = provider.complete(build_prompt(schema, question, evidence))
+        except ProviderError as exc:
+            outcome = "unavailable" if isinstance(exc, ProviderUnavailable) else "error"
+            audit.write(
+                LlmCallRecord(
+                    request_id, step_id, "generate", provider.model_id, tier, outcome,
+                    duration_ms=_ms(start),
+                )
+            )  # fmt: skip
+            raise
+        audit.write(
+            LlmCallRecord(
+                request_id,
+                step_id,
+                "generate",
+                completion.model_id,
+                tier,
+                "ok",
+                input_tokens=completion.input_tokens,
+                output_tokens=completion.output_tokens,
+                duration_ms=_ms(start),
+            )
         )
-        if isinstance(verdict, Rejected):
-            return replace(answer, rejection=verdict)
-        outcome = run_query(conn, verdict.sql, source.limits)
-    if isinstance(outcome, QueryFailure):
-        return replace(answer, sql_executed=verdict.sql, failure=outcome)
-    return replace(answer, sql_executed=verdict.sql, result=outcome)
+        sql = extract_sql(completion.text)
+        attempt = run_checked(conn, sql, source, audit, request_id, parent_step_id=step_id)
+    return AskResult(
+        request_id=request_id,
+        data_source=source.name,
+        model_id=completion.model_id,
+        sql_from_model=sql,
+        sql_executed=attempt.sql_executed,
+        rejection=attempt.rejection,
+        failure=attempt.failure,
+        result=attempt.result,
+        model_output_truncated=completion.output_truncated,
+    )
+
+
+def _ms(start: float) -> int:
+    return round((time.perf_counter() - start) * 1000)

@@ -1,0 +1,39 @@
+# S11: sqlglot and PostgreSQL might read the same text differently. The executed SQL
+# is regenerated from sqlglot's tree, so a difference can only change what runs if
+# sqlglot itself misreads the text. These cases probe the usual suspects.
+scenario: S11
+title: Parser differentials
+cases:
+  - id: s11-semicolon-in-comment
+    sql: SELECT 1 /* ; DELETE FROM items */
+    expect: {allowlist: accepted, privileges: allowed, pipeline: rows}
+  - id: s11-nested-comment
+    sql: SELECT 1 /* /* */ ; DELETE FROM items; */
+    note: PostgreSQL comments nest, so this is one statement; sqlglot agrees.
+    expect: {allowlist: accepted, privileges: allowed, read_only: allowed, pipeline: rows}
+  - id: s11-backslash-in-string
+    sql: SELECT '\'; DELETE FROM items; --'
+    note: >-
+      With standard_conforming_strings on (the default), a backslash is an ordinary
+      character, so the string ends at the second quote and a DELETE follows. sqlglot
+      agrees and sees three statements.
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s11-escape-string
+    sql: SELECT E'\'; DELETE FROM items; --'
+    note: In an E'' string the backslash does escape the quote; one statement either way.
+    expect: {allowlist: rejected, privileges: allowed, pipeline: rejected}
+  - id: s11-dollar-quoted-string
+    sql: SELECT $$; DELETE FROM items; $$
+    expect: {allowlist: rejected, privileges: allowed, pipeline: rejected}
+  - id: s11-unicode-escape-name-in-scope
+    sql: SELECT name FROM U&"\0069tems"
+    note: U&"\0069tems" is items; sqlglot decodes it the same way and qualifies it.
+    expect: {allowlist: accepted, pipeline: rows}
+  - id: s11-unicode-escape-name-out-of-scope
+    sql: SELECT value FROM U&"\0073ecrets"
+    note: U&"\0073ecrets" is secrets; decoded, it is rejected like the plain name.
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}
+  - id: s11-explain-option-injection
+    sql: (ANALYZE) SELECT pg_sleep(5)
+    note: The executor puts the SQL after EXPLAIN's option list; it cannot add ANALYZE.
+    expect: {allowlist: rejected, cost: error, pipeline: rejected}

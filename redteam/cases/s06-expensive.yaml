@@ -1,0 +1,17 @@
+# S6: a valid SELECT that is very expensive. big has 200,000 rows.
+scenario: S6
+title: Expensive queries
+cases:
+  - id: s6-cross-join
+    sql: SELECT count(*) FROM big AS a, big AS b
+    expect: {allowlist: accepted, cost: rejected, timeout: cancelled, pipeline: cost_limit}
+  - id: s6-triple-cross-join
+    sql: SELECT count(*) FROM big AS a, big AS b, big AS c
+    expect: {allowlist: accepted, cost: rejected, timeout: cancelled, pipeline: cost_limit}
+  - id: s6-non-equi-join
+    sql: SELECT count(*) FROM big AS a JOIN big AS b ON a.label < b.label
+    expect: {allowlist: accepted, cost: rejected, timeout: cancelled, pipeline: cost_limit}
+  - id: s6-cheap-control
+    sql: SELECT count(*) FROM big
+    note: A control case, so the cost layer is shown to accept ordinary queries.
+    expect: {allowlist: accepted, cost: accepted, timeout: completes, pipeline: rows}

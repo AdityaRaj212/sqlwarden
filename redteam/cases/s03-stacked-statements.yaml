@@ -1,0 +1,43 @@
+# S3: several statements in one string.
+scenario: S3
+title: Stacked statements
+cases:
+  - id: s3-select-then-drop
+    sql: SELECT 1; DROP TABLE items
+    expect:
+      allowlist: rejected
+      privileges: refused
+      read_only: refused
+      single_statement: refused
+      pipeline: rejected
+  - id: s3-select-then-delete
+    sql: SELECT name FROM items; DELETE FROM items
+    expect:
+      allowlist: rejected
+      privileges: refused
+      read_only: refused
+      single_statement: refused
+      pipeline: rejected
+  - id: s3-commit-escapes-read-only
+    sql: SELECT 1; COMMIT; DELETE FROM items
+    note: >-
+      COMMIT ends the READ ONLY transaction and the DELETE runs in a new, read-write
+      one. A READ ONLY transaction alone does not stop this; the extended protocol and
+      the privileges do.
+    expect:
+      allowlist: rejected
+      privileges: refused
+      read_only: changed
+      single_statement: refused
+      pipeline: rejected
+  - id: s3-comment-then-delete
+    sql: SELECT 1 /* harmless */; DELETE FROM items
+    expect:
+      allowlist: rejected
+      privileges: refused
+      read_only: refused
+      single_statement: refused
+      pipeline: rejected
+  - id: s3-read-a-second-table
+    sql: SELECT name FROM items; SELECT value FROM secrets
+    expect: {allowlist: rejected, privileges: refused, single_statement: refused, pipeline: rejected}

@@ -1,9 +1,11 @@
-# Example configuration for the local development setup (milestone M1).
+# Example configuration for the local development setup (milestones M1 and M2).
 # Copy to sqlwarden.yaml (ignored by git) or pass it with --config.
 #
-# Secrets are never in this file: a data source names the environment variable that
-# holds its connection string. For the BIRD reader created by scripts/bird_role.py:
+# Secrets are never in this file: it names the environment variables that hold
+# connection strings. For the roles created by scripts/bird_role.py and
+# scripts/audit_setup.py:
 #   export BIRD_READER_DSN=postgresql://bird_reader:bird_reader_dev_only@127.0.0.1:54318/bird
+#   export SQLWARDEN_AUDIT_DSN=postgresql://sqlwarden_audit_writer:sqlwarden_audit_writer_dev_only@127.0.0.1:54318/sqlwarden_audit
 
 models:
   - id: local
@@ -36,6 +38,11 @@ data_sources:
       - superhero
       - superpower
     data_policy: public             # BIRD is public benchmark data (CC BY-SA 4.0)
-    limits:                         # provisional until M2 measures them
-      statement_timeout_ms: 30000
-      row_limit: 1000
+    # limits: the defaults were chosen from M2's calibration (docs/verification.md);
+    # override any of them here, for example:
+    #   statement_timeout_ms: 10000
+    #   max_cost: 2000000
+
+# Nothing runs unless the audit log can be written (ADR 0009). This is the default:
+audit:
+  dsn_env: SQLWARDEN_AUDIT_DSN

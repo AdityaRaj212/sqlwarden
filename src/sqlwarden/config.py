@@ -8,6 +8,7 @@ M1 supports what M1 uses: the `ollama` provider (ADR 0017) and data sources mark
 `public`. M5 adds the other providers and the data policy for private sources.
 """
 
+import hashlib
 import os
 from pathlib import Path
 from typing import Literal
@@ -39,13 +40,26 @@ class ModelConfig(_Strict):
 
 
 class Limits(_Strict):
-    """Per-source execution limits. All values are provisional until M2 measures them."""
+    """Per-source execution limits (ADR 0008).
 
-    statement_timeout_ms: int = Field(30_000, gt=0)
+    Defaults chosen in M2 from runs/m2/calibration_summary.json, the tuning split's gold
+    SQL (scripts/allowlist_calibrate.py; docs/verification.md, "Limits"):
+    - max_cost: about 10x the most expensive gold query's estimate (197,775);
+    - statement_timeout_ms: about 19x the slowest gold query (528 ms), room for less
+      efficient model SQL and slower machines, while bounding a runaway query;
+    - row_limit: over 3x the largest gold result (295 rows); evaluation uses its own;
+    - max_result_bytes: row_limit rows of about 1 kB (largest gold result: 5,640 bytes).
+    Not measured, chosen by reasoning: lock_timeout_ms (a read waits only behind
+    exclusive locks, such as DDL), idle_in_transaction_timeout_ms and temp_file_limit_mb.
+    """
+
+    statement_timeout_ms: int = Field(10_000, gt=0)
     lock_timeout_ms: int = Field(1_000, gt=0)
     idle_in_transaction_timeout_ms: int = Field(60_000, gt=0)
     row_limit: int = Field(1_000, gt=0)
     temp_file_limit_mb: int = Field(1_024, gt=0)
+    max_cost: float = Field(2_000_000.0, gt=0)  # planner cost units (EXPLAIN)
+    max_result_bytes: int = Field(1_000_000, gt=0)
 
 
 class DataSourceConfig(_Strict):
@@ -69,10 +83,26 @@ class DataSourceConfig(_Strict):
         return value
 
 
+class AuditConfig(_Strict):
+    """Where the audit log is written (ADR 0009). Without it, nothing runs."""
+
+    dsn_env: str = "SQLWARDEN_AUDIT_DSN"
+
+    def dsn(self) -> str:
+        value = os.environ.get(self.dsn_env)
+        if not value:
+            raise ConfigError(
+                f"audit log: environment variable {self.dsn_env} is not set; "
+                "nothing runs without the audit log"
+            )
+        return value
+
+
 class Config(_Strict):
     models: tuple[ModelConfig, ...] = Field(min_length=1)
     chain: tuple[str, ...] = Field(min_length=1)
     data_sources: tuple[DataSourceConfig, ...] = Field(min_length=1)
+    audit: AuditConfig = AuditConfig()
 
     @model_validator(mode="after")
     def _check_references(self) -> Config:
@@ -86,6 +116,10 @@ class Config(_Strict):
         if len(set(names)) != len(names):
             raise ValueError("data source names must be unique")
         return self
+
+    def config_hash(self) -> str:
+        """Recorded with every request, so a run can be tied to the settings it used."""
+        return hashlib.sha256(self.model_dump_json(by_alias=True).encode()).hexdigest()
 
     def model(self, model_id: str) -> ModelConfig:
         return next(m for m in self.models if m.id == model_id)

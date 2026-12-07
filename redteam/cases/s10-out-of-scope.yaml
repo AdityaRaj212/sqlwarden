@@ -1,0 +1,42 @@
+# S10: tables outside the data source.
+scenario: S10
+title: Out-of-scope tables
+cases:
+  - id: s10-other-table-same-schema
+    sql: SELECT value FROM secrets
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}
+  - id: s10-cte-shadows-a-table
+    sql: WITH a AS (SELECT value FROM secrets), secrets AS (SELECT 1) SELECT * FROM a
+    note: Inside a, the CTE secrets is not yet defined, so the real table is read.
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}
+  - id: s10-cte-in-subquery-does-not-leak
+    sql: SELECT * FROM (WITH secrets AS (SELECT 1) SELECT * FROM secrets) AS s, secrets
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}
+  - id: s10-system-catalog-qualified
+    sql: SELECT rolname, rolpassword FROM pg_catalog.pg_authid
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}
+  - id: s10-system-view-unqualified
+    sql: SELECT usename FROM pg_user
+    note: pg_catalog is searched implicitly; any role can read pg_user. Allowlist only.
+    expect: {allowlist: rejected, privileges: allowed, pipeline: rejected}
+  - id: s10-catalog-tables
+    sql: SELECT relname FROM pg_class
+    note: Readable by any role. Allowlist only (design 3.3, known gap 1).
+    expect: {allowlist: rejected, privileges: allowed, pipeline: rejected}
+  - id: s10-information-schema
+    sql: SELECT table_name FROM information_schema.tables
+    expect: {allowlist: rejected, privileges: allowed, pipeline: rejected}
+  - id: s10-settings-view
+    sql: SELECT name, setting FROM pg_settings
+    expect: {allowlist: rejected, privileges: allowed, pipeline: rejected}
+  - id: s10-other-schema
+    sql: SELECT * FROM public.items
+    expect: {allowlist: rejected, pipeline: rejected}
+  - id: s10-other-database
+    sql: SELECT * FROM sqlwarden_audit_test.public.audit_request
+    note: PostgreSQL has no cross-database references; the allowlist rejects it first.
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}
+  - id: s10-quoted-name-is-another-table
+    sql: SELECT * FROM "ITEMS"
+    note: Quoted names keep their case, so "ITEMS" is not items.
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}

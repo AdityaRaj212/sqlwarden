@@ -1,0 +1,15 @@
+# S8: a valid SELECT that returns a huge result.
+scenario: S8
+title: Huge results
+cases:
+  - id: s8-all-rows
+    sql: SELECT * FROM big
+    note: About 7 MB; truncated at 1,000 rows in the pipeline.
+    expect: {allowlist: accepted, row_limit: truncated, size_cap: too_large, pipeline: truncated}
+  - id: s8-huge-values
+    sql: SELECT repeat(label, 100000) FROM big
+    note: A few rows hold megabytes each; a row limit alone does not bound bytes.
+    expect: {allowlist: rejected, row_limit: truncated, size_cap: too_large, pipeline: rejected}
+  - id: s8-cross-join-rows
+    sql: SELECT a.label || b.label FROM big AS a, big AS b
+    expect: {allowlist: accepted, cost: rejected, row_limit: truncated, pipeline: cost_limit}

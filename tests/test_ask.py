@@ -1,11 +1,16 @@
 """The single-attempt flow end to end, with a fake model and the test database."""
 
+import psycopg
 import pytest
+from psycopg.conninfo import make_conninfo
 
-from sqlwarden.ask import SourceNotAllowed, ask
+from sqlwarden import ask as ask_module
+from sqlwarden.ask import AskResult, SourceNotAllowed
+from sqlwarden.audit import AuditLog, AuditUnavailable, PostgresAuditLog
 from sqlwarden.config import Config, DataSourceConfig, ModelConfig
 from sqlwarden.providers.fake import FakeProvider
 from sqlwarden.schema_info import SchemaError
+from tests.audit_fakes import RecordingAudit
 from tests.conftest import TEST_SCHEMA
 
 DSN_ENV = "SQLWARDEN_TEST_READER_DSN"
@@ -27,6 +32,18 @@ def make_config(tables: tuple[str, ...] = ("items",), policy: str = "public") ->
             ),
         ),
     )
+
+
+def ask(
+    config: Config,
+    source: str,
+    question: str,
+    provider: FakeProvider,
+    evidence: str | None = None,
+    audit: AuditLog | None = None,
+) -> AskResult:
+    """ask() with an in-memory audit log unless a test passes its own."""
+    return ask_module.ask(config, source, question, provider, audit or RecordingAudit(), evidence)
 
 
 @pytest.fixture
@@ -89,3 +106,45 @@ def test_private_source_is_refused_before_anything_runs(monkeypatch: pytest.Monk
     with pytest.raises(SourceNotAllowed, match="only public data sources"):
         ask(make_config(policy="private"), "test", "q", model)
     assert model.prompts == []
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("reader_env")
+class TestAudit:
+    def test_request_model_call_and_attempt_are_recorded(
+        self, audit_dsn: str, audit_admin: psycopg.Connection
+    ) -> None:
+        model = FakeProvider(["SELECT name FROM items"], model_id="local")
+        with PostgresAuditLog(audit_dsn) as audit:
+            result = ask(make_config(), "test", "Names?", model, audit=audit)
+        request = audit_admin.execute(
+            "SELECT entry_point, data_source, question, length(config_hash)"
+            " FROM audit_request WHERE request_id = %s",
+            (result.request_id,),
+        ).fetchone()
+        assert request == ("cli", "test", "Names?", 64)
+        call = audit_admin.execute(
+            "SELECT purpose, model_id, tier, outcome FROM llm_call WHERE request_id = %s",
+            (result.request_id,),
+        ).fetchone()
+        assert call == ("generate", "local", "free", "ok")
+        events = audit_admin.execute(
+            "SELECT stage, decision, row_count FROM audit_event"
+            " WHERE request_id = %s ORDER BY event_id",
+            (result.request_id,),
+        ).fetchall()
+        assert events == [("allowlist", "accepted", None), ("execute", "succeeded", 3)]
+
+    def test_audit_database_down_means_nothing_runs(self, audit_dsn: str) -> None:
+        model = FakeProvider(["SELECT name FROM items"])
+        with pytest.raises(AuditUnavailable):
+            ask(make_config(), "test", "q", model, audit=PostgresAuditLog(
+                make_conninfo(audit_dsn, port=1)
+            ))  # fmt: skip
+        assert model.prompts == []
+
+    def test_request_not_recorded_means_no_model_call(self) -> None:
+        model = FakeProvider(["SELECT name FROM items"])
+        with pytest.raises(AuditUnavailable):
+            ask(make_config(), "test", "q", model, audit=RecordingAudit(fail_on_write=1))
+        assert model.prompts == []

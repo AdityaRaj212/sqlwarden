@@ -2,7 +2,7 @@
 
 Text-to-SQL analytics agent with defense-in-depth safety, a BIRD benchmark harness and a red-team suite (Python, FastAPI, PostgreSQL).
 
-**Status: early build (milestone M1 of 8).** One question can be asked from the command line against one configured data source, behind the first safety layers. Most of the scope below is still planned.
+**Status: early build (milestone M2 of 8).** One question can be asked from the command line against one configured data source. The safety layers are complete and attacked by a red-team suite of fixed hostile SQL. A request is recorded in an audit log before anything runs, and nothing runs if it cannot be. The agent, the model chain and the BIRD evaluation are still planned.
 
 ## Goal
 
@@ -21,12 +21,12 @@ The intended scope of v1. Items marked *(partly built)* exist in a first form; e
 - Safety layers:
   - read-only database role *(built: generated role SQL, read-only transaction)*
   - statement timeout *(built)*
-  - sqlglot single-SELECT allowlist *(partly built: one query, known tables, short function list)*
-  - EXPLAIN cost limit
-  - row limit *(built)*
-  - audit log
+  - sqlglot single-SELECT allowlist *(built: deny by default, calibrated on the tuning split)*
+  - EXPLAIN cost limit *(built)*
+  - row limit and result size cap *(built)*
+  - audit log *(built: separate database, insert-only role, fails closed)*
 - BIRD evaluation: baseline vs agent
-- Red-team suite
+- Red-team suite *(partly built: fixed hostile SQL, each layer alone and the whole pipeline; live-model attacks are planned)*
 
 ### Should
 
@@ -54,14 +54,14 @@ Python, PostgreSQL, sqlglot, psycopg, Pydantic, httpx; FastAPI is planned. A con
 
 ## Development
 
-What exists so far (milestones M0 and M1): a development database, scripts that download and load BIRD Mini-Dev, a fixed evaluation split, a local-model check, and `sqlwarden ask`, which answers one question about one data source with a local model. There is no API, audit log, cost limit, agent loop, evaluation harness or red-team suite yet.
+What exists so far (milestones M0 to M2): a development database, scripts that download and load BIRD Mini-Dev, a fixed evaluation split, a local-model check, `sqlwarden ask`, which answers one question about one data source with a local model, the complete safety pipeline with an audit log, and a red-team suite of fixed hostile SQL. There is no API, agent loop, model chain or evaluation harness yet.
 
 Requirements: [uv](https://docs.astral.sh/uv/) and Docker.
 
 ```bash
 uv sync                          # Python 3.14 environment from uv.lock
 docker compose up -d --wait      # PostgreSQL 18.7 on 127.0.0.1:54318 (development only)
-uv run pytest                    # tests; database tests need the container
+uv run pytest                    # tests, including the red-team suite; database tests need the container
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
 
@@ -94,17 +94,33 @@ With the database loaded and Ollama running:
 
 ```bash
 uv run python scripts/bird_role.py      # read-only role bird_reader (development password)
+uv run python scripts/audit_setup.py    # audit database and its insert-only role
 export BIRD_READER_DSN=postgresql://bird_reader:bird_reader_dev_only@127.0.0.1:54318/bird
+export SQLWARDEN_AUDIT_DSN=postgresql://sqlwarden_audit_writer:sqlwarden_audit_writer_dev_only@127.0.0.1:54318/sqlwarden_audit
 uv run sqlwarden ask superhero "How many superheroes are published by Marvel Comics?" \
     --config sqlwarden.example.yaml
 ```
 
-It prints the model, the SQL that ran and the rows. What happens to a question:
+It prints the request ID, the model, the SQL that ran and the rows. What happens to a question:
 
 1. The data source must be marked `public`; private sources are refused until the data policy exists (M5).
-2. The schema of the source's configured tables is read with its read-only role and sent to the model with the question.
-3. The allowlist checks the SQL: one query; no writes anywhere in it; only the source's tables (or CTEs in scope); a short list of functions. A rejection is printed with its reason.
-4. The SQL regenerated from the checked tree, with every table qualified by its schema, runs in a read-only transaction with a statement timeout, through a server-side cursor that fetches at most the row limit plus one row. The transaction is always rolled back.
+2. The request is written to the audit log. If the audit log cannot be written, at this step or any later one, nothing runs and no result is returned.
+3. The schema of the source's configured tables is read with its read-only role and sent to the model with the question. The model call is recorded.
+4. The allowlist checks the SQL, denying by default: one query; no writes, locks or recursion anywhere in it; only the source's tables (or CTEs in scope); only listed node types, functions and data types. A rejection is printed and recorded with its reason.
+5. The SQL regenerated from the checked tree, with every table qualified by its schema, runs in a read-only transaction with a statement timeout. `EXPLAIN` rejects it first if its estimated cost is over the limit. A server-side cursor fetches at most the row limit plus one row, and stops if the result grows past the size cap. The transaction is always rolled back, and the outcome is recorded.
+
+The limits were chosen from measurements of the tuning split's gold SQL ([verification.md](docs/verification.md#m2-safety-pipeline)).
+
+### Checks behind the safety layers
+
+```bash
+uv run python scripts/regeneration_fidelity.py   # all 500 gold queries: as written vs regenerated
+uv run python scripts/allowlist_calibrate.py     # tuning split: allowlist verdicts, costs, timings
+uv run pytest tests/test_redteam.py --redteam-report=runs/m2/redteam.jsonl
+uv run python scripts/redteam_report.py runs/m2/redteam.jsonl   # what each layer stops alone
+```
+
+Red-team cases are in [redteam/cases/](redteam/cases/). Passing them shows resistance to those cases only, not proof of safety.
 
 Tests that call the real model run only on request: `uv run pytest -m model`.
 
@@ -114,7 +130,7 @@ Tests that call the real model run only on request: `uv run pytest -m model`.
 - [System design](docs/design.md) (approved)
 - [Architecture decision records](docs/adr/) (approved)
 - [Build plan](docs/plan.md) (approved)
-- [Verification of assumptions](docs/verification.md) (M0; M1's check is in ADR 0017)
+- [Verification of assumptions and safety measurements](docs/verification.md) (M0, M2; M1's check is in ADR 0017)
 - [Learning notes](docs/learning-notes.md)
 - Contributor and agent conventions: [CLAUDE.md](CLAUDE.md)
 
@@ -126,7 +142,8 @@ Tests that call the real model run only on request: `uv run pytest -m model`.
 - [ ] Phase 3: Build, one milestone at a time
   - [x] M0: Foundations and checks
   - [x] M1: First end-to-end question
-  - [ ] M2: Full safety pipeline and audit
+  - [x] M2: Full safety pipeline and audit
+  - [ ] M3: Evaluation harness and baseline
 
 ## License
 

@@ -2,7 +2,7 @@
 
 The other commands of the design (`role-sql`, `init`, `doctor`) arrive in later
 milestones. Exit codes: 0 rows returned, 1 the query was rejected or failed, 2 the
-request could not be made (configuration, model or database unavailable).
+request could not be made (configuration, model, database or audit log unavailable).
 """
 
 import argparse
@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlwarden.ask import AskResult, SourceNotAllowed, ask
+from sqlwarden.audit import AuditUnavailable, PostgresAuditLog
 from sqlwarden.config import ConfigError, ModelConfig, load_config
 from sqlwarden.executor import DatabaseUnavailable
 from sqlwarden.providers import create_provider
@@ -41,7 +42,11 @@ def main(
     try:
         config = load_config(args.config)
         provider = provider_factory(config.model(config.chain[0]))
-        result = ask(config, args.source, args.question, provider, args.evidence)
+        with PostgresAuditLog(config.audit.dsn()) as audit:
+            result = ask(config, args.source, args.question, provider, audit, args.evidence)
+    except AuditUnavailable as exc:
+        print(f"error: {exc}. Nothing runs without the audit log.", file=sys.stderr)
+        return 2
     except (ConfigError, SourceNotAllowed, SchemaError, ProviderError, DatabaseUnavailable) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -50,6 +55,7 @@ def main(
 
 
 def _print_result(r: AskResult) -> None:
+    print(f"request: {r.request_id}")
     print(f"model: {r.model_id}")
     if r.model_output_truncated:
         print("note: the model's reply reached its output limit and may be cut short")
@@ -59,13 +65,14 @@ def _print_result(r: AskResult) -> None:
         return
     print(f"SQL:\n{_indent(r.sql_executed or '')}")
     if r.failure is not None:
-        print(f"refused by the database ({r.failure.kind}): {r.failure.message}")
+        print(f"stopped before a result ({r.failure.kind}): {r.failure.message}")
         return
     res = r.result
     if res is None:
         return
     flag = " (truncated at the row limit)" if res.truncated else ""
-    print(f"rows: {len(res.rows)}{flag}, {res.duration_ms} ms")
+    cost = f"estimated cost {res.estimated_cost:,.0f}"
+    print(f"rows: {len(res.rows)}{flag}, {res.duration_ms} ms, {cost}")
     print(_table(res.columns, res.rows[:MAX_ROWS_SHOWN]))
     if len(res.rows) > MAX_ROWS_SHOWN:
         print(f"... {len(res.rows) - MAX_ROWS_SHOWN} more rows not shown")

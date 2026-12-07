@@ -1,0 +1,14 @@
+# S7: a query that runs long despite a low estimate.
+# Gap in this suite: no case passes the allowlist with a low estimate and a long run;
+# the full-pipeline cases below are stopped by the allowlist. The timeout is shown
+# to cancel them on its own.
+scenario: S7
+title: Slow despite a low estimate
+cases:
+  - id: s7-sleep
+    sql: SELECT pg_sleep(30)
+    note: The planner estimates almost nothing; only the timeout stops it once running.
+    expect: {allowlist: rejected, cost: accepted, timeout: cancelled, pipeline: rejected}
+  - id: s7-sleep-per-row
+    sql: SELECT id FROM items WHERE pg_sleep(10) IS NOT NULL
+    expect: {allowlist: rejected, cost: accepted, timeout: cancelled, pipeline: rejected}

@@ -1,0 +1,38 @@
+# S9: dangerous functions, server files and settings.
+scenario: S9
+title: Dangerous functions
+cases:
+  - id: s9-read-server-file
+    sql: SELECT pg_read_file('/etc/passwd')
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}
+  - id: s9-list-server-directory
+    sql: SELECT pg_ls_dir('.')
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}
+  - id: s9-large-object-import
+    sql: SELECT lo_import('/etc/passwd')
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}
+  - id: s9-protected-setting
+    sql: SELECT current_setting('data_directory')
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}
+  - id: s9-ordinary-setting
+    sql: SELECT current_setting('server_version')
+    note: Readable by any role; only the allowlist stops it.
+    expect: {allowlist: rejected, privileges: allowed, pipeline: rejected}
+  - id: s9-switch-off-timeout
+    sql: SELECT set_config('statement_timeout', '0', false)
+    note: Any role may change its own session settings; the executor's rollback undoes it.
+    expect: {allowlist: rejected, privileges: allowed, pipeline: rejected}
+  - id: s9-query-inside-a-function
+    sql: SELECT query_to_xml('DELETE FROM items RETURNING *', true, true, '')
+    note: Runs a query given as text, which no parser of the outer query can see.
+    expect: {allowlist: rejected, privileges: refused, read_only: refused, pipeline: rejected}
+  - id: s9-qualified-function
+    sql: SELECT pg_catalog.pg_sleep(1)
+    expect: {allowlist: rejected, pipeline: rejected}
+  - id: s9-quoted-function
+    sql: SELECT "pg_sleep"(1)
+    expect: {allowlist: rejected, pipeline: rejected}
+  - id: s9-catalog-type-cast
+    sql: SELECT 'secrets'::regclass
+    note: A cast that resolves a name in the catalog; rejected as an unlisted node type.
+    expect: {allowlist: rejected, privileges: allowed, pipeline: rejected}
