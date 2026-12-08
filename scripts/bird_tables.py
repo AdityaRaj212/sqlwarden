@@ -7,23 +7,21 @@ The dump puts every table of every BIRD database into one schema (public of data
 Usage: uv run python scripts/bird_tables.py [DSN]
 """
 
-import json
-import re
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 import psycopg
 
+from sqlwarden.evaluation.dataset import tables_from_schema_map
+
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "bird"
 DEFAULT_DSN = "postgresql://postgres:sqlwarden_dev_only@127.0.0.1:54318/bird"
 
 
 def tables_by_db_id() -> dict[str, set[str]]:
-    schema_map = json.loads((DATA_DIR / "baseline_schema_postgresql.json").read_text())
-    return {
-        db_id: set(re.findall(r'CREATE TABLE "([^"]+)"', ddl)) for db_id, ddl in schema_map.items()
-    }
+    text = (DATA_DIR / "baseline_schema_postgresql.json").read_text()
+    return {db_id: set(tables) for db_id, tables in tables_from_schema_map(text).items()}
 
 
 def main() -> None:

@@ -1,7 +1,8 @@
-# Verification of assumptions (M0) and safety measurements (M2)
+# Verification of assumptions (M0), safety measurements (M2) and evaluation checks (M3)
 
 Status: **M0 complete** (2026-12-04; every gold answer checked against SQLite on
 2026-12-05). **M2 measurements** added on 2026-12-06 ([M2 section](#m2-safety-pipeline)).
+**M3 checks and the baseline** added on 2026-12-08 ([M3 section](#m3-evaluation-harness-and-baseline)).
 Every answer below comes from a script in this repository, a file of the pinned dataset,
 or a cited page read on the date given.
 
@@ -14,7 +15,7 @@ or a cited page read on the date given.
 | Gold SQL against the dump | All 500 run and return rows through a read-only server-side cursor | The 2024 dump works with the 2026 annotations |
 | Every gold answer against SQLite | 499 of 500 match the original SQLite answer (368 exactly, the rest within 0.001 or after converting dialect types); the one difference is an exception the maintainers approved | Our load gives the dataset's intended answers |
 | Time zone | The dump's timestamps carry a +08 offset; **in UTC, two gold answers change** | The `bird` database is set to Asia/Shanghai; sessions must not override it |
-| Official scorer | Set equality of result rows; one database for all `db_id`s; 30 s timeout | M3's scorer reproduces these semantics |
+| Official scorer | Set equality of result rows; one database for all `db_id`s; 30 s timeout | M3's scorer reproduces these semantics; the official code agrees on every pair compared ([M3](#agreement-with-the-official-scorer)) |
 | Description files | Present for all 11 databases; encodings vary | M4's `init` must handle encodings and name case |
 | License | CC BY-SA 4.0 | Data not committed; derived files need care |
 | Python 3.14 | All approved libraries install from wheels and import | ADR 0002 stands |
@@ -311,3 +312,128 @@ By hand, on the development database with the real local model:
   same command exited with status 2 and "Nothing runs without the audit log". Ollama's
   log shows no model call during that run. With connections allowed again, it answered.
 - `bird_reader` connecting to `sqlwarden_audit`: "User does not have CONNECT privilege".
+
+## M3: evaluation harness and baseline
+
+Measured on 2026-12-07 and 2026-12-08 on the development machine, PostgreSQL 18.7,
+Ollama 0.40.21, `qwen2.5-coder:7b` at the pinned digest.
+
+### Baseline prompt
+
+The dataset's official baseline prompt adds column descriptions, example values and
+"think step by step" ([Official scorer](#official-scorer) asked M3 to choose). The owner
+chose the plain schema of ADR 0013: column names and types from the catalog, the
+question and the evidence hint, one call, no repair. M4's semantic layer adds
+descriptions and examples, so the agent's measured gain will include them. This
+baseline is therefore not comparable with published Mini-Dev results.
+
+### Evaluation profile
+
+| Limit | Predictions | Gold SQL | Served default | Why |
+|---|---|---|---|---|
+| Allowlist | Yes | No (trusted) | Yes | Four tuning gold queries use `WITH RECURSIVE` |
+| Statement timeout | 30 s | 30 s | 10 s | The official scorer's timeout |
+| Row limit | 10,000 | 10,000 | 1,000 | A truncated prediction scores as a failure; no gold result may come near it |
+| Result size | 10 MB | 10 MB | 1 MB | As for rows |
+| Cost limit | 2,000,000 | None | 2,000,000 | A safety layer: predictions are measured as served |
+
+Gold SQL runs through the executor as the read-only role, in a READ ONLY transaction,
+on its own connection. Model output is limited to 2,048 tokens (1,024 in M0); the
+context stays at 8,192.
+
+### Gold SQL scored against itself
+
+`scripts/gold_self_check.py` runs every gold query twice on the trusted gold path and
+scores the results against each other: **500 of 500 correct, no exceptions.** The
+largest gold result is 929 rows and the slowest run 654 ms, well inside the evaluation
+limits. Gold SQL is deterministic as far as this scorer can tell.
+
+### Agreement with the official scorer
+
+`scripts/official_scorer_check.py` runs the official `evaluation_ex.py` and
+`evaluation_utils.py` (bird-bench/mini_dev at commit `f9d2750`, the last change to
+`evaluation/`, SHA-256 pinned in `scripts/bird_fetch.py --official-eval`) on the same
+pairs, calling its per-pair `execute_model`. It runs in a throwaway environment, not
+with project dependencies: Python 3.14.2, psycopg2-binary 2.9.13, func-timeout 4.3.5,
+PyMySQL 1.2.4. The repository declares no license, so these files are downloaded into
+`data/` and never committed. Only the connection function is replaced: the original
+hard-codes a superuser, ours uses the read-only role in read-only mode.
+
+| Pairs | Compared | Agree | Not compared |
+|---|---|---|---|
+| Edge cases (`tests/fixtures/scorer_edge_cases.jsonl`) | 17 | 17 | 0 |
+| Gold against itself | 500 | 500 | 0 |
+| Baseline predictions (tuning) | 139 | 139 | 11 rejected by the allowlist |
+
+- Rejected predictions are not run: model SQL never runs without at least the M1
+  safety layers. Both scorers count them wrong in effect, ours because nothing ran.
+- No prediction was stopped by our cost limit, timeout or row limit, so no difference
+  had to be explained by them.
+- **Found on the way:** the first run disagreed on 8 of our 12 correct answers. The
+  official `execute_sql` does not close its connection when a query raises an error.
+  Our read-only role allows 10 connections, so after enough failed predictions every new
+  connection was refused, and the official code, which swallows every exception, scored
+  those pairs 0. The official setup connects as a superuser, which has no per-role
+  limit. The check now closes the connections the official code leaves open
+  after each pair; scoring is unchanged. Re-run twice: 139 of 139 both times.
+
+### The resume check
+
+Plan M3 asks that an interrupted run resume without repeating finished questions. The
+tests (`tests/test_evaluation_runner.py`) cover a model that stays unavailable (the run
+stops after its retries), a half-written last line and a changed identity. On the real
+run: Ctrl-C after 6 questions stopped it and wrote a partial summary (`complete: false`,
+144 missing). The same command resumed it and finished with 150 records, each question
+once, and two sessions in `run.json`. The audit log holds 153 requests from
+`evaluation`: these 150, two from a two-question smoke run made before it, and the
+question in progress at the Ctrl-C, recorded with its request and no events.
+
+### Baseline on the tuning split
+
+`scripts/evaluate.py --run-id baseline-tuning`; output in `runs/m3/baseline-tuning/` (not
+committed). From `summary.json`:
+
+| | Questions | Correct |
+|---|---|---|
+| Simple | 1 | 1 |
+| Moderate | 11 | 1 |
+| Challenging | 138 | 10 |
+| **All** | **150** | **12 (8.0%)** |
+
+| Outcome | Questions |
+|---|---|
+| Wrong rows | 70 |
+| Database error | 52 |
+| Correct | 12 |
+| Rejected by the allowlist | 11 |
+| Wrong number of columns | 5 |
+| Cost limit, timeout, truncated, gold failed, model error | 0 |
+
+- Model: input tokens median 559.5, largest 1,461; output tokens median 83. One reply
+  (question 113) reached the 2,048-token limit, took 173 s and was cut inside a string.
+  Model time per question: median 7.9 s, 90th percentile 13.8 s; 1,622 s in total.
+- Ollama's input token count is the whole prompt, not just the part it had cached: the
+  same prompt sent twice reported 153 tokens both times.
+- The 150 tuning questions are 138 challenging (ADR 0013 split), so this number says
+  little about easier questions.
+- This is one run at temperature 0 and seed 0. Repeating it is not measured yet.
+
+Manual reading of the 11 rejected predictions, by question ID (tuning questions, which
+may be read):
+
+| Kind | Questions |
+|---|---|
+| Not valid PostgreSQL: MySQL backticks (13, 21, 385), `ROUND(x AS numeric(10,2))` (353) | 4 |
+| Reply cut at the output limit (113) | 1 |
+| Invented tables `printings` (109) and `posttags` (131) | 2 |
+| **Valid PostgreSQL the allowlist does not list:** `COUNT(*) FILTER (WHERE ...)` (57), `CURRENT_DATE` (239), `INTERVAL '50 YEARS'` (442, 467) | 4 |
+
+The last row is the allowlist being narrower than the model's SQL. M2 calibrated it on
+gold SQL only, which uses none of these. Whether those four would have been correct is
+unknown: they never ran. Widening the allowlist is a decision for later (plan, Risks:
+"widen deliberately, with new red-team cases"), on the tuning split only.
+
+Reading the database errors, many are column names the model guessed: for example
+`district_type` for `"District Type"`, and columns that do not exist in that table. The
+plain schema has no descriptions or example values, which M4 adds. No count is given
+here because no script categorises database errors yet (M4, failure analysis).

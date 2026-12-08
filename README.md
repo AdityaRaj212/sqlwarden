@@ -2,7 +2,7 @@
 
 Text-to-SQL analytics agent with defense-in-depth safety, a BIRD benchmark harness and a red-team suite (Python, FastAPI, PostgreSQL).
 
-**Status: early build (milestone M2 of 8).** One question can be asked from the command line against one configured data source. The safety layers are complete and attacked by a red-team suite of fixed hostile SQL. A request is recorded in an audit log before anything runs, and nothing runs if it cannot be. The agent, the model chain and the BIRD evaluation are still planned.
+**Status: early build (milestone M3 of 8).** One question can be asked from the command line against one configured data source. The safety layers are complete and attacked by a red-team suite of fixed hostile SQL. A request is recorded in an audit log before anything runs, and nothing runs if it cannot be. An evaluation harness scores questions on BIRD Mini-Dev the way the official scorer does, and a baseline (one prompt, one model call) has been measured on the tuning split. The agent and the model chain are still planned.
 
 ## Goal
 
@@ -25,7 +25,7 @@ The intended scope of v1. Items marked *(partly built)* exist in a first form; e
   - EXPLAIN cost limit *(built)*
   - row limit and result size cap *(built)*
   - audit log *(built: separate database, insert-only role, fails closed)*
-- BIRD evaluation: baseline vs agent
+- BIRD evaluation: baseline vs agent *(partly built: the harness and the baseline on the tuning split; the agent is M4)*
 - Red-team suite *(partly built: fixed hostile SQL, each layer alone and the whole pipeline; live-model attacks are planned)*
 
 ### Should
@@ -54,7 +54,7 @@ Python, PostgreSQL, sqlglot, psycopg, Pydantic, httpx; FastAPI is planned. A con
 
 ## Development
 
-What exists so far (milestones M0 to M2): a development database, scripts that download and load BIRD Mini-Dev, a fixed evaluation split, a local-model check, `sqlwarden ask`, which answers one question about one data source with a local model, the complete safety pipeline with an audit log, and a red-team suite of fixed hostile SQL. There is no API, agent loop, model chain or evaluation harness yet.
+What exists so far (milestones M0 to M3): a development database, scripts that download and load BIRD Mini-Dev, a fixed evaluation split, a local-model check, `sqlwarden ask`, which answers one question about one data source with a local model, the complete safety pipeline with an audit log, a red-team suite of fixed hostile SQL, and an evaluation harness with a measured baseline. There is no API, agent loop or model chain yet.
 
 Requirements: [uv](https://docs.astral.sh/uv/) and Docker.
 
@@ -124,13 +124,35 @@ Red-team cases are in [redteam/cases/](redteam/cases/). Passing them shows resis
 
 Tests that call the real model run only on request: `uv run pytest -m model`.
 
+### Evaluation
+
+With the same setup as above (database, `bird_reader`, audit database, Ollama with the pinned model):
+
+```bash
+uv run python scripts/gold_self_check.py                         # every gold query scored against itself
+uv run python scripts/evaluate.py --run-id baseline-tuning       # the baseline on the 150 tuning questions
+```
+
+Each question goes through the same pipeline as `sqlwarden ask`, recorded in the audit log, and is scored against its gold SQL by BIRD's rule (the results are equal as sets of rows). Results go to `runs/m3/<run-id>/`: the run's identity (dataset, model digest, prompt, limits, code hash), one record per question and a summary. Running the same command again resumes an interrupted run. Only tuning questions can be run so far; held-out results come with the agent.
+
+To check the scorer against the official BIRD code, which runs in a throwaway environment and is not a project dependency:
+
+```bash
+uv run python scripts/bird_fetch.py --official-eval   # official scorer at a pinned commit, into data/
+uv run --no-project --python 3.14 --with psycopg2-binary --with pymysql --with func-timeout \
+    python scripts/official_scorer_check.py tests/fixtures/scorer_edge_cases.jsonl \
+    runs/m3/gold_self_check.jsonl runs/m3/baseline-tuning/records.jsonl
+```
+
+The baseline's result and what it shows are in [docs/verification.md](docs/verification.md#m3-evaluation-harness-and-baseline).
+
 ## Documentation
 
 - [Requirements](docs/requirements.md) (approved)
 - [System design](docs/design.md) (approved)
 - [Architecture decision records](docs/adr/) (approved)
 - [Build plan](docs/plan.md) (approved)
-- [Verification of assumptions and safety measurements](docs/verification.md) (M0, M2; M1's check is in ADR 0017)
+- [Verification of assumptions, safety measurements and evaluation checks](docs/verification.md) (M0, M2, M3; M1's check is in ADR 0017)
 - [Learning notes](docs/learning-notes.md)
 - Contributor and agent conventions: [CLAUDE.md](CLAUDE.md)
 
@@ -143,7 +165,8 @@ Tests that call the real model run only on request: `uv run pytest -m model`.
   - [x] M0: Foundations and checks
   - [x] M1: First end-to-end question
   - [x] M2: Full safety pipeline and audit
-  - [ ] M3: Evaluation harness and baseline
+  - [x] M3: Evaluation harness and baseline
+  - [ ] M4: Semantic layer and agent
 
 ## License
 

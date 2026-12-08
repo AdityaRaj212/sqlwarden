@@ -103,3 +103,39 @@ def test_malformed_response() -> None:
     provider = provider_with(lambda r: httpx.Response(200, json={"unexpected": True}))
     with pytest.raises(ProviderError, match="unexpected response"):
         provider.complete("q")
+
+
+def test_model_identity_for_run_records() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/version":
+            return httpx.Response(200, json={"version": "0.40.21"})
+        if request.url.path == "/api/tags":
+            models = [
+                {"name": "other:1b", "digest": "111"},
+                {"name": "qwen2.5-coder:7b", "digest": "dae161"},
+            ]
+            return httpx.Response(200, json={"models": models})
+        if request.url.path == "/api/show":
+            assert json.loads(request.content) == {"model": "qwen2.5-coder:7b"}
+            details = {"quantization_level": "Q4_K_M", "parameter_size": "7.6B"}
+            return httpx.Response(200, json={"details": details, "template": "..."})
+        return httpx.Response(404)
+
+    identity = provider_with(handler).identity()
+    assert identity == {
+        "ollama_version": "0.40.21",
+        "model": "qwen2.5-coder:7b",
+        "digest": "dae161",
+        "quantization": "Q4_K_M",
+        "parameter_size": "7.6B",
+    }
+
+
+def test_model_identity_when_the_model_is_not_installed() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": []})
+        return httpx.Response(200, json={"version": "0.40.21", "details": {}})
+
+    with pytest.raises(ProviderConfigError, match="not installed"):
+        provider_with(handler).identity()

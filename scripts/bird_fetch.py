@@ -12,10 +12,14 @@ Sources (see docs/verification.md):
 - With --sqlite, also the SQLite gold SQL (same commit) and the original SQLite databases
   from the same zip, about 1.6 GB more. They are only needed by
   scripts/bird_compare_dialects.py, which checks every PostgreSQL gold answer against them.
+- With --official-eval, the official execution-accuracy scorer from the bird-bench/mini_dev
+  GitHub repository, at the last commit that changed evaluation/. Only
+  scripts/official_scorer_check.py runs it, in a separate environment. The repository
+  declares no license, so the files are only downloaded, never committed.
 
 The data is licensed CC BY-SA 4.0 and is not committed to this repository.
 
-Usage: uv run python scripts/bird_fetch.py [--sqlite]
+Usage: uv run python scripts/bird_fetch.py [--sqlite] [--official-eval]
 """
 
 import hashlib
@@ -79,6 +83,23 @@ SQLITE_QUESTIONS = Source(
     "926af2a0d1b47e5d0d15a7aa8a34d4721007f4550a881555b6a89496b54a2606",
 )
 
+OFFICIAL_EVAL_COMMIT = "f9d2750c9b53639820c9d47f6d7a5e5025c780ab"  # 2025-09-19
+OFFICIAL_EVAL_BASE = (
+    f"https://raw.githubusercontent.com/bird-bench/mini_dev/{OFFICIAL_EVAL_COMMIT}/evaluation/"
+)
+OFFICIAL_EVAL = [
+    Source(
+        "official_eval/evaluation_ex.py",
+        OFFICIAL_EVAL_BASE + "evaluation_ex.py",
+        "da1bbcd4530be83692d7c650c814ea9704bb710d0c953eb75d02ccb38233cf89",
+    ),
+    Source(
+        "official_eval/evaluation_utils.py",
+        OFFICIAL_EVAL_BASE + "evaluation_utils.py",
+        "f6943d249caac5aeaef9bce21d43dbf29dcef85a0c965a76df032a9542f308bf",
+    ),
+]
+
 POSTGRESQL_DUMP = "minidev/MINIDEV_postgresql/BIRD_dev.sql"
 TABLES_FILE = "minidev/MINIDEV/dev_tables.json"
 
@@ -109,6 +130,7 @@ def fetch(source: Source) -> None:
     if target.exists() and sha256_of(target) == source.sha256:
         print(f"ok        {source.name}")
         return
+    target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(target.suffix + ".part")
     print(f"download  {source.name}")
     # Fixed https URLs from this file, not user input.
@@ -138,7 +160,10 @@ def extract(sqlite: bool) -> None:
 def main() -> None:
     sqlite = "--sqlite" in sys.argv[1:]
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    for source in [*SOURCES, SQLITE_QUESTIONS] if sqlite else SOURCES:
+    sources = [*SOURCES, SQLITE_QUESTIONS] if sqlite else list(SOURCES)
+    if "--official-eval" in sys.argv[1:]:
+        sources += OFFICIAL_EVAL
+    for source in sources:
         fetch(source)
     extract(sqlite)
 

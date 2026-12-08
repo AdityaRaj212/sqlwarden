@@ -1,6 +1,6 @@
 # System design
 
-Status: **approved, Phase 1** (2026-12-04). Parts are implemented; [plan.md](plan.md) and the [README](../README.md) say which. Section 7.1 (MCP server, planned for v2) was added on 2026-12-05; section 5.1 follows [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) (local model through Ollama's native API). On 2026-12-06 (M2), the **to verify** notes of section 3.2 were resolved, the audit tables of section 8.2 gained two columns and renamed one, and section 10 describes the case files as built.
+Status: **approved, Phase 1** (2026-12-04). Parts are implemented; [plan.md](plan.md) and the [README](../README.md) say which. Section 7.1 (MCP server, planned for v2) was added on 2026-12-05; section 5.1 follows [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) (local model through Ollama's native API). On 2026-12-06 (M2), the **to verify** notes of section 3.2 were resolved, the audit tables of section 8.2 gained two columns and renamed one, and section 10 describes the case files as built. On 2026-12-08 (M3), section 9 was built as described. The baseline uses the plain schema of ADR 0013, not the dataset's official prompt. The evaluation profile's values, and the first rule-based failure categories (wrong rows, wrong number of columns, rejected, stopped by a limit), are in [verification.md](verification.md#m3-evaluation-harness-and-baseline).
 
 Requirement IDs (F1 to F18, S1 to S17) refer to [requirements.md](requirements.md). Anything marked **to verify** is an assumption that has not been tested.
 

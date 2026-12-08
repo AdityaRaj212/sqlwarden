@@ -203,3 +203,65 @@ I tried the classic tricks where two SQL parsers might disagree: backslashes in 
 - pytest options declared in a `conftest.py` need the `--opt=value` form. With a space, pytest pre-parses the value as a test path before it has loaded the conftest.
 - `sqlglot`'s base class is `Expr`; `Expression` is a subclass. Type hints on walked nodes need `Expr`.
 - `ALTER DATABASE ... ALLOW_CONNECTIONS false` makes a database refuse new connections without stopping the server.
+
+## M3: Evaluation harness and baseline
+
+### Measure through the served path
+
+The harness doesn't have its own way of asking the model or running SQL. Every question goes through the same `ask()` as the command line: the prompt, the model call, the allowlist, the executor and the audit log (entry point `evaluation`). If evaluation had a shortcut, the score would describe a system nobody runs. The cost is that the audit database must be up to evaluate, which I accept.
+
+### Gold SQL is trusted, but still read-only
+
+Gold SQL comes from the dataset, not from a model, so it skips the allowlist. It has to: four tuning gold queries use `WITH RECURSIVE`, which the allowlist rejects. It still runs through the executor as the read-only role, in a READ ONLY transaction that is rolled back. "Trusted" means I trust *what it says*, not that it gets more privileges.
+
+### The evaluation profile: what changes, and why
+
+- **Timeout 30 s** (served: 10 s), because the official scorer allows 30 s. Otherwise a slow but correct query would score differently here and there.
+- **Row limit 10,000 and size cap 10 MB** (served: 1,000 rows and 1 MB), so a cut-off result can't hide a correct answer. The gold self-check shows that no gold result comes near it.
+- **The cost limit stays** for predictions. It's a safety layer, and "what is measured is what is served". If it stops a correct query, that's a real cost of the safety design and should show up in the score.
+
+### Copy the official rule, then prove it
+
+BIRD's execution accuracy is `set(predicted) == set(gold)`. Row order and duplicates don't matter, column order does, and values compare with Python's `==`, so `Decimal("4.0000") == 4` but `Decimal("0.1") != 0.1`. I could argue the rule is imperfect: two empty results with different columns count as equal. But I don't "fix" it, because then my numbers would mean something different from everyone else's.
+
+To show the scorer matches, I ran the official code itself on the same pairs. It runs in a throwaway environment, because it needs `psycopg2`, `pymysql` and `func_timeout`, which aren't project dependencies. Only its hard-coded superuser connection is replaced with our read-only role. Three sets of pairs:
+- **17 hand-written edge cases** (order, duplicates, numeric scale, float vs numeric, NULLs, booleans, dates as text). The SQL needs no tables, so the same file feeds a pytest test and the official script.
+- **All 500 gold queries against themselves.** Every one scores correct with both scorers. This also shows that gold SQL is deterministic and fits the evaluation limits.
+- **The baseline's own predictions.**
+
+### Resumable runs: one line per question, synced
+
+Each finished question is appended as one JSON line and `fsync`ed before the next starts. A run that is killed loses at most the question in progress. Run the same command again and it skips what's in the file. If the run dies mid-write, the half-written last line is dropped and the file repaired. A damaged line in the middle is an error, because that's corruption, not an interruption.
+
+### A run has an identity
+
+`run.json` stores what the numbers depend on: the dataset and split hashes, the model's digest and settings, a hash of the prompt template, the limits, and a hash of the source code. Resuming with a different identity is refused, so one set of numbers can never mix two configurations. The git commit goes in a separate "session" list, because the commit can change (I commit after review) while the code stays the same.
+
+### Outage ≠ wrong answer
+
+If the model is unavailable (rate limit, server error, timeout), the runner waits and retries (10 s, 60 s, 300 s), then stops the run so it can be resumed. Recording it as a wrong answer would score the provider's outage as the system's mistake. An error that would happen again, like a prompt too long for the context, is recorded as that question's outcome (`model_error`), because it is a real property of the configuration.
+
+### The baseline prompt was a choice
+
+The dataset ships an official prompt with column descriptions, example values and "think step by step". ADR 0013 says the baseline is the plain schema: names and types only. I kept ADR 0013. M4's semantic layer adds descriptions and examples, so a baseline that already had them would hide part of what the agent adds. The cost: my baseline isn't comparable with published Mini-Dev numbers. It wouldn't be anyway, with a quantized 7B model.
+
+### What the baseline scored, and what it shows
+
+12 of 150 tuning questions correct (8.0%) with the plain prompt and the quantized 7B model. 138 of the 150 are "challenging", so this says little about easy questions. Most failures are wrong rows (70) and database errors (52). Reading the errors, many are guessed column names: the model writes `district_type` when the column is `"District Type"`. It's a low number, and that's fine: it's the "before" picture that M4 must beat on the same model.
+
+### When the official script disagrees, find out why before believing either side
+
+The first official check disagreed on 8 of my 12 correct answers. It would have been easy to assume my scorer was wrong, or that theirs was. The real cause: the official `execute_sql` never closes its connection when the SQL raises an error. Our read-only role allows only 10 connections, so after about 10 failed predictions every new connection was refused. The official code swallows every exception and scores it 0. Calling its inner function directly, with the error visible, found it in minutes. The fix lives in my wrapper (close what it leaves open), not in their code. Lessons:
+- A scorer that turns every exception into "wrong" will hide infrastructure failures as model failures.
+- My own security setting (a connection limit on the role) changed someone else's code's behaviour. Least privilege has side effects.
+- Nondeterministic failures, which here depended on garbage collection, need the exception printed, not just the verdict.
+
+### The allowlist is narrower than the model's SQL
+
+M2 calibrated the allowlist on gold SQL. The model writes things gold never uses: `COUNT(*) FILTER (WHERE ...)`, `CURRENT_DATE`, `INTERVAL '50 YEARS'`. Four tuning predictions were rejected for valid PostgreSQL. I don't know if they were right, because rejected SQL never runs, by rule. Widening is a real decision with security weight, so it isn't done quietly. It's done on the tuning split, with new red-team cases.
+
+### Small things
+
+- Ollama reports the whole prompt's token count even when most of it was cached; I checked by sending the same prompt twice.
+- `fsync` after each line is what makes "a killed run loses at most one question" true. Without it, the operating system may hold the last lines in memory.
+- One reply ran to the 2,048-token output limit (173 s) and was cut inside a string. The allowlist reported it as a parse error, which is right: it isn't SQL.

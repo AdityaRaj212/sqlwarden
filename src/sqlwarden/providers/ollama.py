@@ -67,6 +67,34 @@ class OllamaProvider:
             output_truncated=data.get("done_reason") == "length",
         )
 
+    def identity(self) -> dict[str, str]:
+        """What exactly answers: Ollama's version and the model's digest and quantization.
+
+        Recorded with evaluation runs (ADR 0016): the same tag can point at different
+        weights after a pull, and results depend on quantization and the Ollama version.
+        """
+        c = self._config
+        base = c.base_url.rstrip("/")
+        try:
+            version = self._client.get(base + "/api/version", timeout=10).json()["version"]
+            tags = self._client.get(base + "/api/tags", timeout=10).json()["models"]
+            digest = next((m["digest"] for m in tags if m["name"] == c.model), None)
+            if digest is None:
+                raise ProviderConfigError(f"{c.id}: model {c.model} is not installed in Ollama")
+            show = self._client.post(base + "/api/show", json={"model": c.model}, timeout=10)
+            details = show.json().get("details", {})
+        except httpx.TransportError as exc:
+            raise ProviderUnavailable(f"{c.id}: cannot reach {c.base_url} ({exc})") from exc
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ProviderError(f"{c.id}: unexpected response from Ollama") from exc
+        return {
+            "ollama_version": str(version),
+            "model": c.model,
+            "digest": str(digest),
+            "quantization": str(details.get("quantization_level", "")),
+            "parameter_size": str(details.get("parameter_size", "")),
+        }
+
 
 def _error(response: httpx.Response) -> str:
     try:

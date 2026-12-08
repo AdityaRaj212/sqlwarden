@@ -37,6 +37,10 @@ class AskResult:
     failure: QueryFailure | None
     result: QueryResult | None
     model_output_truncated: bool
+    model_reply: str  # the raw reply, before the SQL is extracted
+    input_tokens: int | None
+    output_tokens: int | None
+    model_ms: int
 
 
 def ask(
@@ -73,6 +77,7 @@ def ask(
                 )
             )  # fmt: skip
             raise
+        model_ms = _ms(start)
         audit.write(
             LlmCallRecord(
                 request_id,
@@ -83,7 +88,7 @@ def ask(
                 "ok",
                 input_tokens=completion.input_tokens,
                 output_tokens=completion.output_tokens,
-                duration_ms=_ms(start),
+                duration_ms=model_ms,
             )
         )
         sql = extract_sql(completion.text)
@@ -98,6 +103,10 @@ def ask(
         failure=attempt.failure,
         result=attempt.result,
         model_output_truncated=completion.output_truncated,
+        model_reply=completion.text,
+        input_tokens=completion.input_tokens,
+        output_tokens=completion.output_tokens,
+        model_ms=model_ms,
     )
 
 

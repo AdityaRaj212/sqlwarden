@@ -61,6 +61,9 @@ class TestWithDatabase:
         assert result.result.rows == [("apple",), ("pear",), ("plum",)]
         assert result.sql_executed == f"SELECT name FROM {TEST_SCHEMA}.items ORDER BY id"
         assert result.model_id == "fake"
+        # Kept for evaluation records: the raw reply, before the SQL is extracted.
+        assert result.model_reply == "```sql\nSELECT name FROM items ORDER BY id\n```"
+        assert result.model_ms >= 0
 
     def test_prompt_has_only_the_sources_tables(self) -> None:
         model = FakeProvider(["SELECT 1"])

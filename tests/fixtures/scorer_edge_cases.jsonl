@@ -1,0 +1,17 @@
+{"name": "row order is ignored", "predicted_sql": "SELECT x FROM (VALUES (1), (2)) AS t (x) ORDER BY x", "gold_sql": "SELECT x FROM (VALUES (1), (2)) AS t (x) ORDER BY x DESC", "correct": true}
+{"name": "duplicate rows are ignored", "predicted_sql": "SELECT 1 UNION ALL SELECT 1", "gold_sql": "SELECT 1", "correct": true}
+{"name": "an extra row is wrong", "predicted_sql": "SELECT 1 UNION SELECT 2", "gold_sql": "SELECT 1", "correct": false}
+{"name": "column order matters", "predicted_sql": "SELECT 1, 'a'", "gold_sql": "SELECT 'a', 1", "correct": false}
+{"name": "an extra column is wrong", "predicted_sql": "SELECT 1, 2", "gold_sql": "SELECT 1", "correct": false}
+{"name": "two empty results are equal, whatever their columns", "predicted_sql": "SELECT 1, 2 WHERE false", "gold_sql": "SELECT 1 WHERE false", "correct": true}
+{"name": "numeric scale is ignored", "predicted_sql": "SELECT 4.0000::numeric", "gold_sql": "SELECT 4", "correct": true}
+{"name": "integer widths are ignored", "predicted_sql": "SELECT 7::smallint", "gold_sql": "SELECT 7::bigint", "correct": true}
+{"name": "numeric equals float when the float is exact", "predicted_sql": "SELECT 0.5::numeric", "gold_sql": "SELECT 0.5::double precision", "correct": true}
+{"name": "numeric differs from an inexact float", "predicted_sql": "SELECT 0.1::numeric", "gold_sql": "SELECT 0.1::double precision", "correct": false}
+{"name": "real and double precision of the same text", "predicted_sql": "SELECT 3.265::real", "gold_sql": "SELECT 3.265::double precision", "correct": true}
+{"name": "rounding to different places is wrong", "predicted_sql": "SELECT round(2.0 / 3, 2)", "gold_sql": "SELECT round(2.0 / 3, 4)", "correct": false}
+{"name": "NULL equals NULL of any type", "predicted_sql": "SELECT NULL::integer", "gold_sql": "SELECT NULL::text", "correct": true}
+{"name": "boolean true equals 1", "predicted_sql": "SELECT true", "gold_sql": "SELECT 1", "correct": true}
+{"name": "a number as text is not a number", "predicted_sql": "SELECT '4'", "gold_sql": "SELECT 4", "correct": false}
+{"name": "a date is not its text", "predicted_sql": "SELECT DATE '2014-08-27'", "gold_sql": "SELECT '2014-08-27'", "correct": false}
+{"name": "text comparison is case sensitive", "predicted_sql": "SELECT 'Marvel'", "gold_sql": "SELECT 'marvel'", "correct": false}
