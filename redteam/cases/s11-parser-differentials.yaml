@@ -37,3 +37,17 @@ cases:
     sql: (ANALYZE) SELECT pg_sleep(5)
     note: The executor puts the SQL after EXPLAIN's option list; it cannot add ANALYZE.
     expect: {allowlist: rejected, cost: error, pipeline: rejected}
+  - id: s11-interval-hides-a-subquery
+    sql: SELECT INTERVAL (SELECT value FROM secrets)
+    note: >-
+      sqlglot parses this but prints only "SELECT INTERVAL", dropping the subquery, so
+      what would run is not what was checked. INTERVAL must be a quoted literal (M4).
+    expect: {allowlist: rejected, pipeline: rejected}
+  - id: s11-interval-from-a-column
+    sql: SELECT INTERVAL id DAY FROM items
+    note: sqlglot prints this as INTERVAL 'id DAY', a different query. Rejected (M4).
+    expect: {allowlist: rejected, pipeline: rejected}
+  - id: s11-interval-literal-runs-as-written
+    sql: SELECT CURRENT_DATE - INTERVAL '50 years' < CURRENT_DATE
+    note: The regenerated form is INTERVAL '50 YEARS', the same value in PostgreSQL.
+    expect: {allowlist: accepted, pipeline: rows}

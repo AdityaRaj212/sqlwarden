@@ -85,3 +85,51 @@ def test_yaml_tags_are_not_executed(tmp_path: Path) -> None:
     # safe_load refuses Python object tags instead of constructing them.
     with pytest.raises(ConfigError):
         load_config(write(tmp_path, "!!python/object/apply:os.system ['true']"))
+
+
+class TestSemanticAndAgentSettings:
+    """M4: semantic files, sample values and the agent's switches."""
+
+    def test_defaults(self, tmp_path: Path) -> None:
+        config = load_config(write(tmp_path, VALID))
+        # Relative to the configuration file, not to the working directory.
+        assert config.semantic_dir == tmp_path / "semantic"
+        assert config.sample_values == "all"
+        assert (config.agent.semantic, config.agent.linking) == (True, True)
+        assert config.agent.max_attempts == 3
+        source = config.data_source("superhero")
+        assert source.exclude_columns == ()
+        assert config.samples_allowed(source)
+
+    def test_public_only_samples(self, tmp_path: Path) -> None:
+        text = VALID + "sample_values: public_only\n"
+        config = load_config(write(tmp_path, text))
+        assert config.samples_allowed(config.data_source("superhero"))
+        private = load_config(write(tmp_path, text.replace("data_policy: public", "")))
+        assert not private.samples_allowed(private.data_source("superhero"))
+
+    def test_a_source_can_turn_samples_off(self, tmp_path: Path) -> None:
+        config = load_config(write(tmp_path, VALID + "    sample_values: false\n"))
+        assert not config.samples_allowed(config.data_source("superhero"))
+
+    def test_excluded_columns_name_configured_tables(self, tmp_path: Path) -> None:
+        good = VALID + "    exclude_columns: [superhero.full_name]\n"
+        assert load_config(write(tmp_path, good)).data_source("superhero").exclude_columns == (
+            "superhero.full_name",
+        )
+        for bad in ("full_name", "colour.name"):
+            with pytest.raises(ConfigError, match="exclude_columns"):
+                load_config(write(tmp_path, VALID + f"    exclude_columns: [{bad}]\n"))
+
+    def test_attempt_limit_is_bounded(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError, match="max_attempts"):
+            load_config(write(tmp_path, VALID + "agent:\n  max_attempts: 0\n"))
+
+    def test_hash_does_not_depend_on_where_the_file_is(self, tmp_path: Path) -> None:
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        first = load_config(write(tmp_path / "a", VALID))
+        second = load_config(write(tmp_path / "b", VALID))
+        assert first.config_hash() == second.config_hash()
+        changed = load_config(write(tmp_path / "a", VALID + "agent:\n  linking: false\n"))
+        assert changed.config_hash() != first.config_hash()

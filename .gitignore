@@ -34,6 +34,8 @@ htmlcov/
 # Benchmark datasets and local run output (large, downloaded separately)
 /data/bird/
 /runs/
+# Semantic files of the example configuration: drawn from BIRD's data, so not committed
+/semantic/
 
 # Local databases and logs
 *.sqlite

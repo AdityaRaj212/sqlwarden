@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS audit_event (
     parent_step_id uuid,
     created_at     timestamptz NOT NULL DEFAULT clock_timestamp(),
     attempt        integer NOT NULL,
-    stage          text NOT NULL,       -- allowlist, cost, execute
+    stage          text NOT NULL,       -- link, allowlist, cost, execute
     decision       text NOT NULL,       -- accepted, rejected, failed, succeeded
     reason         text,                -- a named reason, such as write or cost_limit
     detail         text,
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS llm_call (
     request_id      uuid NOT NULL REFERENCES audit_request,
     step_id         uuid NOT NULL,
     created_at      timestamptz NOT NULL DEFAULT clock_timestamp(),
-    purpose         text NOT NULL,      -- generate (M4 adds link and repair)
+    purpose         text NOT NULL,      -- link, generate or repair
     model_id        text NOT NULL,
     tier            text NOT NULL,
     outcome         text NOT NULL,      -- ok, unavailable, error

@@ -97,6 +97,7 @@ def test_database_errors_are_returned_short(conn: psycopg.Connection) -> None:
     assert failure.kind == "database_error"
     assert "no_such_column" in failure.message
     assert "\n" not in failure.message
+    assert failure.sqlstate == "42703"  # undefined_column
 
 
 class TestCostLimit:

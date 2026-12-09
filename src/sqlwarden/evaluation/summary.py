@@ -1,14 +1,20 @@
-"""A run's summary, computed only from its per-question records (plan M3).
+"""A run's summary, computed only from its per-question records (plan M3, M4).
 
 Execution accuracy is correct answers over the questions finished; `complete` says
 whether that is every question of the run. Token counts and times are what the model
-server and our own clock reported, nothing estimated.
+server and our own clock reported, nothing estimated; per question they are totals over
+its model calls. Failure categories are sqlwarden.evaluation.failures's rules.
+
+`chars_per_token` is prompt characters over the input tokens the server counted, per
+call: the agent's size budget assumes it stays above agent.CHARS_PER_TOKEN.
 """
 
 import statistics
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
+
+from sqlwarden.evaluation.failures import category, gold_tables_covered
 
 
 def summarize(records: Iterable[Mapping[str, Any]], question_ids: Sequence[int]) -> dict[str, Any]:
@@ -34,10 +40,43 @@ def summarize(records: Iterable[Mapping[str, Any]], question_ids: Sequence[int])
         "model_output_truncated": [
             r["question_id"] for r in finished if r.get("model_output_truncated")
         ],
+        "failure_categories": dict(Counter(category(r) for r in finished).most_common()),
+        "attempts_used": _counts(r.get("attempts_used") for r in finished),
+        "correct_after_repair": sum(
+            bool(r["correct"]) and (r.get("attempts_used") or 0) > 1 for r in finished
+        ),
+        "stop_reasons": _counts(r.get("stop_reason") for r in finished),
+        "linking": _linking(finished),
+        "context_dropped": _counts(d for r in finished for d in r.get("context_dropped") or ()),
+        "model_calls": _spread(r.get("model_calls") for r in finished),
         "input_tokens": _spread(r.get("input_tokens") for r in finished),
         "output_tokens": _spread(r.get("output_tokens") for r in finished),
         "model_ms": _spread(r.get("model_ms") for r in finished),
+        "chars_per_token": _spread(
+            round(c["prompt_chars"] / c["input_tokens"], 2)
+            for r in finished
+            for c in r.get("calls") or ()
+            if c.get("input_tokens")
+        ),
     }
+
+
+def _linking(records: list[Mapping[str, Any]]) -> dict[str, Any] | None:
+    linked = [r for r in records if r.get("linked_tables") is not None]
+    if not linked:
+        return None
+    covered = [gold_tables_covered(r) for r in linked]
+    return {
+        "questions": len(linked),
+        "fallbacks": _counts(r.get("link_fallback") for r in linked),
+        "gold_tables_covered": sum(c is True for c in covered),
+        "gold_tables_unknown": sum(c is None for c in covered),
+        "widened": sum(r.get("widened_at") is not None for r in linked),
+    }
+
+
+def _counts(values: Iterable[Any]) -> dict[str, int]:
+    return {str(k): n for k, n in Counter(v for v in values if v is not None).most_common()}
 
 
 def _group(records: list[Mapping[str, Any]], key: str) -> dict[str, dict[str, int]]:

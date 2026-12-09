@@ -51,6 +51,9 @@ class QueryFailure:
     message: str
     duration_ms: int
     estimated_cost: float | None = None
+    # PostgreSQL's error code, such as 42703 (undefined column): the repair loop and the
+    # failure categories use it instead of matching message text.
+    sqlstate: str | None = None
 
 
 def connect(dsn: str) -> psycopg.Connection:
@@ -79,7 +82,8 @@ def run_query(conn: psycopg.Connection, sql: str, limits: Limits) -> QueryResult
     except psycopg.Error as exc:
         if conn.broken or conn.closed:
             raise DatabaseUnavailable(_first_line(exc)) from exc
-        return QueryFailure("database_error", _first_line(exc)[:ERROR_TEXT_LIMIT], _ms(start))
+        message = _first_line(exc)[:ERROR_TEXT_LIMIT]
+        return QueryFailure("database_error", message, _ms(start), sqlstate=exc.sqlstate)
     return outcome
 
 

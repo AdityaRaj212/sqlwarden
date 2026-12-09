@@ -1,8 +1,9 @@
-"""The evaluation runner: every question through ask(), scored against gold (plan M3).
+"""The evaluation runner: every question answered as served, scored against gold (M3, M4).
 
-- Each question goes through the same `ask()` as the command line, so the model call,
-  allowlist, executor and audit log are the served ones (design 9). Requests are
-  recorded in the audit log with entry point `evaluation`.
+- Each question is answered by the baseline (sqlwarden.baseline) or the agent
+  (sqlwarden.agent), the same code the command line uses, so the model calls, allowlist,
+  executor and audit log are the served ones (design 9). Requests are recorded in the
+  audit log with entry point `evaluation`.
 - Gold SQL runs on a separate, trusted connection with the gold limits (scorer.py).
 - One JSON line per question is appended and synced to disk as soon as the question is
   finished. A stopped run resumes by skipping the questions already in the file.
@@ -29,14 +30,20 @@ from typing import Any
 
 import psycopg
 
-from sqlwarden.ask import AskResult, SourceNotAllowed, ask
+from sqlwarden import agent
+from sqlwarden.answer import Answer, SourceNotAllowed
 from sqlwarden.audit import AuditLog, AuditUnavailable
-from sqlwarden.config import Config, ConfigError, Limits
+from sqlwarden.baseline import answer_baseline
+from sqlwarden.catalog import SchemaError
+from sqlwarden.config import AgentSettings, Config, ConfigError, Limits
 from sqlwarden.evaluation.dataset import BirdQuestion
 from sqlwarden.evaluation.scorer import GOLD_LIMITS, compare, run_gold
 from sqlwarden.executor import DatabaseUnavailable, QueryFailure, QueryResult
 from sqlwarden.providers.base import Provider, ProviderError, ProviderUnavailable
-from sqlwarden.schema_info import SchemaError
+from sqlwarden.safety.pipeline import Attempt
+from sqlwarden.semantic import SemanticLayer
+
+type AnswerFn = Callable[[BirdQuestion], Answer]
 
 
 class RunStopped(Exception):
@@ -71,22 +78,57 @@ class QuestionRecord:
     input_tokens: int | None = None
     output_tokens: int | None = None
     model_ms: int | None = None
+    model_calls: int | None = None
+    attempts_used: int | None = None
+    stop_reason: str | None = None
+    linked_tables: list[str] | None = None
+    link_fallback: str | None = None
+    widened_at: int | None = None
+    context_dropped: list[str] | None = None
     sql_from_model: str | None = None
     sql_executed: str | None = None
     rejection_reason: str | None = None
     rejection_detail: str | None = None
+    failure_kind: str | None = None
     failure_message: str | None = None
+    failure_sqlstate: str | None = None
     estimated_cost: float | None = None
     predicted_rows: int | None = None
     predicted_columns: int | None = None
+    predicted_truncated: bool | None = None
     execute_ms: int | None = None
+    calls: list[dict[str, Any]] | None = None  # every model call, its reply included
+    attempts: list[dict[str, Any]] | None = None  # every attempt, the final one last
+
+
+def baseline_answers(config: Config, provider: Provider, audit: AuditLog) -> AnswerFn:
+    def answer(q: BirdQuestion) -> Answer:
+        return answer_baseline(
+            config, q.db_id, q.question, provider, audit, q.evidence, entry_point="evaluation"
+        )
+
+    return answer
+
+
+def agent_answers(
+    config: Config,
+    provider: Provider,
+    audit: AuditLog,
+    layers: dict[str, SemanticLayer],
+    settings: AgentSettings,
+) -> AnswerFn:
+    def answer(q: BirdQuestion) -> Answer:
+        return agent.answer(
+            config, q.db_id, q.question, provider, audit, layers[q.db_id], q.evidence,
+            entry_point="evaluation", settings=settings,
+        )  # fmt: skip
+
+    return answer
 
 
 def evaluate(
     questions: Sequence[BirdQuestion],
-    config: Config,
-    provider: Provider,
-    audit: AuditLog,
+    answer: AnswerFn,
     gold_conn: psycopg.Connection,
     records_path: Path,
     *,
@@ -99,9 +141,7 @@ def evaluate(
     for question in questions:
         if question.question_id in done:
             continue
-        record = _evaluate_one(
-            question, config, provider, audit, gold_conn, gold_limits, retry, sleep
-        )
+        record = _evaluate_one(question, answer, gold_conn, gold_limits, retry, sleep)
         _append(records_path, record)
         if on_record is not None:
             on_record(record)
@@ -109,24 +149,20 @@ def evaluate(
 
 def _evaluate_one(
     q: BirdQuestion,
-    config: Config,
-    provider: Provider,
-    audit: AuditLog,
+    answer_fn: AnswerFn,
     gold_conn: psycopg.Connection,
     gold_limits: Limits,
     retry: RetryPolicy,
     sleep: Callable[[float], None],
 ) -> QuestionRecord:
     start = time.perf_counter()
-    answer: AskResult | None = None
+    answer: Answer | None = None
     model_error: ProviderError | None = None
     tries = 0
     for delay in (*retry.delays_s, None):
         tries += 1
         try:
-            answer = ask(
-                config, q.db_id, q.question, provider, audit, q.evidence, entry_point="evaluation"
-            )
+            answer = answer_fn(q)
             break
         except ProviderUnavailable as exc:
             if delay is None:
@@ -167,13 +203,15 @@ def _evaluate_one(
     )
 
 
-def _outcome(answer: AskResult, gold: QueryResult | QueryFailure) -> str:
+def _outcome(answer: Answer, gold: QueryResult | QueryFailure) -> str:
+    if answer.final is None:
+        return "context_too_large"  # stopped before any attempt (the only such stop)
     if answer.rejection is not None:
         return "rejected"
     if answer.failure is not None:
         return answer.failure.kind
     if answer.result is None:
-        raise AssertionError("ask() returned no rejection, failure or result")
+        raise AssertionError("an attempt has no rejection, failure or result")
     if isinstance(gold, QueryFailure) or gold.truncated:
         return "gold_failed"  # cannot be scored; listed in the summary
     return compare(answer.result, gold)
@@ -190,7 +228,8 @@ def _gold_fields(gold: QueryResult | QueryFailure) -> dict[str, Any]:
     }
 
 
-def _answer_fields(answer: AskResult) -> dict[str, Any]:
+def _answer_fields(answer: Answer) -> dict[str, Any]:
+    """The final attempt's fields at the top level (as in M3), then every call and attempt."""
     fields: dict[str, Any] = {
         "request_id": str(answer.request_id),
         "model_id": answer.model_id,
@@ -199,21 +238,44 @@ def _answer_fields(answer: AskResult) -> dict[str, Any]:
         "input_tokens": answer.input_tokens,
         "output_tokens": answer.output_tokens,
         "model_ms": answer.model_ms,
-        "sql_from_model": answer.sql_from_model,
-        "sql_executed": answer.sql_executed,
+        "model_calls": len(answer.calls),
+        "attempts_used": len(answer.attempts),
+        "stop_reason": answer.stop_reason,
+        "widened_at": answer.widened_at,
+        "context_dropped": list(answer.context_dropped),
+        "calls": [asdict(c) for c in answer.calls],
+        "attempts": [_attempt_fields(a) for a in answer.attempts],
     }
-    if answer.rejection is not None:
-        fields["rejection_reason"] = answer.rejection.reason
-        fields["rejection_detail"] = answer.rejection.detail
-    if answer.failure is not None:
-        fields["failure_message"] = answer.failure.message
-        fields["estimated_cost"] = answer.failure.estimated_cost
-        fields["execute_ms"] = answer.failure.duration_ms
-    if answer.result is not None:
-        fields["estimated_cost"] = answer.result.estimated_cost
-        fields["predicted_rows"] = len(answer.result.rows)
-        fields["predicted_columns"] = len(answer.result.columns)
-        fields["execute_ms"] = answer.result.duration_ms
+    if answer.linking is not None:
+        fields["linked_tables"] = list(answer.linking.tables)
+        fields["link_fallback"] = answer.linking.fallback
+    if answer.final is not None:
+        fields |= _attempt_fields(answer.final)
+    elif answer.stop_detail:
+        fields["failure_message"] = answer.stop_detail
+    return fields
+
+
+def _attempt_fields(attempt: Attempt) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "sql_from_model": attempt.sql_original,
+        "sql_executed": attempt.sql_executed,
+    }
+    if attempt.rejection is not None:
+        fields["rejection_reason"] = attempt.rejection.reason
+        fields["rejection_detail"] = attempt.rejection.detail
+    if attempt.failure is not None:
+        fields["failure_kind"] = attempt.failure.kind
+        fields["failure_message"] = attempt.failure.message
+        fields["failure_sqlstate"] = attempt.failure.sqlstate
+        fields["estimated_cost"] = attempt.failure.estimated_cost
+        fields["execute_ms"] = attempt.failure.duration_ms
+    if attempt.result is not None:
+        fields["estimated_cost"] = attempt.result.estimated_cost
+        fields["predicted_rows"] = len(attempt.result.rows)
+        fields["predicted_columns"] = len(attempt.result.columns)
+        fields["predicted_truncated"] = attempt.result.truncated
+        fields["execute_ms"] = attempt.result.duration_ms
     return fields
 
 

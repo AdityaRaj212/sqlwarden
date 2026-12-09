@@ -1,0 +1,183 @@
+"""What answering a question produced, for the baseline and the agent alike.
+
+One shape for both, so the command line, the evaluation harness and later the API read
+the same fields: every model call, every attempt through the safety pipeline, and for
+the agent what linking chose. The final attempt is the answer; the earlier ones are
+the repairs that led to it.
+"""
+
+import time
+from dataclasses import dataclass
+from typing import Literal
+from uuid import UUID, uuid4
+
+from sqlwarden.audit import AuditLog, LlmCallRecord
+from sqlwarden.config import Config, DataSourceConfig
+from sqlwarden.executor import QueryFailure, QueryResult
+from sqlwarden.providers.base import Completion, Provider, ProviderError, ProviderUnavailable
+from sqlwarden.safety.allowlist import Rejected
+from sqlwarden.safety.pipeline import Attempt
+
+type Purpose = Literal["link", "generate", "repair"]
+# Why the agent stopped without rows (None: it has rows, or it is the baseline's only try).
+type StopReason = Literal[
+    "unsafe", "not_repairable", "attempt_limit", "repeated", "context_too_large"
+]
+
+
+class SourceNotAllowed(Exception):
+    """The data source may not be used yet."""
+
+
+def check_source_allowed(source: DataSourceConfig) -> None:
+    """Until M5 enforces the data policy, only public sources are accepted (docs/plan.md).
+
+    Checked before anything connects or any prompt is built.
+    """
+    if source.data_policy != "public":
+        raise SourceNotAllowed(
+            f"data source {source.name!r} is {source.data_policy}; until the data policy "
+            "is enforced (milestone M5) only public data sources are accepted"
+        )
+
+
+@dataclass(frozen=True)
+class ModelCall:
+    purpose: Purpose
+    model_id: str
+    reply: str
+    prompt_chars: int
+    input_tokens: int | None
+    output_tokens: int | None
+    duration_ms: int
+    output_truncated: bool
+
+
+@dataclass(frozen=True)
+class Linking:
+    tables: tuple[str, ...]  # what the first SQL prompt showed
+    chosen: tuple[str, ...]  # named by the model
+    added: tuple[str, ...]  # added through foreign keys
+    fallback: str | None  # why the whole schema was used instead
+
+
+@dataclass(frozen=True)
+class Answer:
+    request_id: UUID
+    data_source: str
+    calls: tuple[ModelCall, ...]
+    attempts: tuple[Attempt, ...]
+    linking: Linking | None = None  # None: no linking step (baseline, or switched off)
+    widened_at: int | None = None  # the attempt that switched to the whole schema
+    context_dropped: tuple[str, ...] = ()  # what the size budget left out
+    stop_reason: StopReason | None = None
+    stop_detail: str | None = None
+
+    @property
+    def final(self) -> Attempt | None:
+        return self.attempts[-1] if self.attempts else None
+
+    @property
+    def result(self) -> QueryResult | None:
+        return self.final.result if self.final else None
+
+    @property
+    def rejection(self) -> Rejected | None:
+        return self.final.rejection if self.final else None
+
+    @property
+    def failure(self) -> QueryFailure | None:
+        return self.final.failure if self.final else None
+
+    @property
+    def sql_from_model(self) -> str | None:
+        return self.final.sql_original if self.final else None
+
+    @property
+    def sql_executed(self) -> str | None:
+        return self.final.sql_executed if self.final else None
+
+    @property
+    def model_id(self) -> str:
+        return self.calls[-1].model_id if self.calls else ""
+
+    @property
+    def model_reply(self) -> str | None:
+        """The last reply that contained SQL (not the linking reply)."""
+        sql_calls = [c for c in self.calls if c.purpose != "link"]
+        return sql_calls[-1].reply if sql_calls else None
+
+    @property
+    def model_output_truncated(self) -> bool:
+        return any(c.output_truncated for c in self.calls)
+
+    @property
+    def input_tokens(self) -> int | None:
+        return _total(c.input_tokens for c in self.calls)
+
+    @property
+    def output_tokens(self) -> int | None:
+        return _total(c.output_tokens for c in self.calls)
+
+    @property
+    def model_ms(self) -> int:
+        return sum(c.duration_ms for c in self.calls)
+
+
+def call_model(
+    config: Config,
+    provider: Provider,
+    prompt: str,
+    purpose: Purpose,
+    audit: AuditLog,
+    request_id: UUID,
+) -> tuple[Completion, ModelCall, UUID]:
+    """One model call, recorded in the audit log whether it succeeds or not."""
+    tier = next((m.tier for m in config.models if m.id == provider.model_id), "unknown")
+    step_id = uuid4()
+    start = time.perf_counter()
+    try:
+        completion = provider.complete(prompt)
+    except ProviderError as exc:
+        outcome = "unavailable" if isinstance(exc, ProviderUnavailable) else "error"
+        audit.write(
+            LlmCallRecord(
+                request_id, step_id, purpose, provider.model_id, tier, outcome,
+                duration_ms=_ms(start),
+            )
+        )  # fmt: skip
+        raise
+    duration = _ms(start)
+    audit.write(
+        LlmCallRecord(
+            request_id,
+            step_id,
+            purpose,
+            completion.model_id,
+            tier,
+            "ok",
+            input_tokens=completion.input_tokens,
+            output_tokens=completion.output_tokens,
+            duration_ms=duration,
+        )
+    )
+    call = ModelCall(
+        purpose=purpose,
+        model_id=completion.model_id,
+        reply=completion.text,
+        prompt_chars=len(prompt),
+        input_tokens=completion.input_tokens,
+        output_tokens=completion.output_tokens,
+        duration_ms=duration,
+        output_truncated=completion.output_truncated,
+    )
+    return completion, call, step_id
+
+
+def _ms(start: float) -> int:
+    return round((time.perf_counter() - start) * 1000)
+
+
+def _total(values: object) -> int | None:
+    known = [v for v in values if v is not None]  # type: ignore[attr-defined]
+    return sum(known) if known else None

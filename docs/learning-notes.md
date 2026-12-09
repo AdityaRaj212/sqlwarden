@@ -265,3 +265,65 @@ M2 calibrated the allowlist on gold SQL. The model writes things gold never uses
 - Ollama reports the whole prompt's token count even when most of it was cached; I checked by sending the same prompt twice.
 - `fsync` after each line is what makes "a killed run loses at most one question" true. Without it, the operating system may hold the last lines in memory.
 - One reply ran to the 2,048-token output limit (173 s) and was cut inside a string. The allowlist reported it as a parse error, which is right: it isn't SQL.
+
+## M4: Semantic layer and agent
+
+### Widen the allowlist from evidence, with an attack for each new door
+
+M3 found four valid predictions rejected for `FILTER`, `CURRENT_DATE` and `INTERVAL`. I added exactly those, from tuning-split predictions only, and nothing "while I was at it" (`CURRENT_TIMESTAMP` is still rejected). Each new construct got a red-team case. The interesting one was `INTERVAL`: sqlglot parses `INTERVAL (SELECT ...)`, but prints it back as just `INTERVAL`, dropping the subquery. So the SQL that would run is not the SQL that was checked. Now only a quoted literal with one plain unit is allowed. Every new construct needs two questions: is it dangerous, and does regeneration keep its meaning?
+
+### Two files: generated and hand-written
+
+`sqlwarden init` writes `<source>.generated.yaml` from the catalog: columns, types, keys, a few sample values. Hand edits go in `<source>.overrides.yaml`, which `init` creates once and never touches again. So regenerating after a schema change can't lose anyone's descriptions. Loading checks that the files describe exactly the configured tables, and that overrides only name things that exist. `check_catalog` checks them against the database, so a stale file disables the source instead of describing columns that aren't there.
+
+### Even the catalog reads go through the executor
+
+Reading the catalog and sampling values are trusted code with fixed SQL, but they still run through `run_query`: a READ ONLY transaction, timeouts, always rolled back. Then the rule "only the executor runs statements on a data source" has no exceptions, and a test can check it on the source code. Column names in sampling SQL are quoted by psycopg, never pasted in. There's a test with a column name that looks like SQL.
+
+### The context boundary labels, it doesn't protect
+
+Every prompt is built from items that say what they are, where they came from and whether they're trusted. Sample values, the question, the hint and database errors are untrusted. The labels keep the origin visible to the model, to me and to v2. But I don't count them as a safety layer: a small model can still follow an instruction hidden in data. What makes an injection harmless is that the model's only output is SQL, and SQL only reaches data through every layer of `run_query`.
+
+### Linking narrows the prompt, never the safety
+
+The model first picks tables from a list of table and column names. Code adds the tables on the shortest foreign-key path between them, and a bad reply falls back to the whole schema. The allowlist still accepts every table of the source, so a linking mistake costs accuracy, not safety. If a repair needs a table that linking left out ("column does not exist"), the next attempts get the whole schema.
+
+### A size budget instead of a cut prompt
+
+BIRD's descriptions make prompts up to about 21,000 characters. The budget is (context − reserved output) × 3 characters per token, and 3 is below the lowest ratio I measured on the M3 prompts (3.06). Over budget, the agent drops sample values, then value notes, then descriptions, and records what it dropped. If it still doesn't fit, it stops with `context_too_large` instead of sending a cut prompt. Same idea as ADR 0017: fail loudly, never quietly worse.
+
+The tuning runs proved the 3 wrong for the agent's own prompts: descriptions and sample values tokenise more densely, down to 2.67 characters per token. Nothing broke this time (the biggest prompt was 6,019 tokens of the 6,144 allowed), but only by luck. The comment in the code even said "the summary shows whether it still holds". It didn't, so measuring the assumption on every run was worth it.
+
+### Repair: what a deterministic model teaches you
+
+The first real smoke run repaired nothing. The model sent the identical SQL three times. At temperature 0 the same prompt gives the same reply, and once a repair repeats the SQL, the next prompt is identical too. So now the loop stops when a repair repeats itself (`repeated`), and the feedback says things the agent knows for sure: "a column "District Type" is in table frpm", where sqlglot stopped parsing, and "PostgreSQL quotes names with double quotes, not backticks". After that, the same questions got rows on the second attempt. The lesson: run the real model early, on a few questions, before a long run.
+
+### One answer shape for baseline and agent
+
+Both return an `Answer`: every model call and every attempt, with the final attempt as the answer. The command line and the evaluation runner read the same fields, and the M3 record fields are kept at the top level, so old and new summaries compare directly.
+
+### The boundary test reads the source code
+
+"No code path reaches the data source except through `run_query`" is a test over the syntax tree of every module:
+- only the executor and the audit log open connections or run statements;
+- `run_query` has three named callers;
+- the pipeline is entered only through the tool;
+- the agent, linker and context modules don't import psycopg or the executor.
+
+A new path can't appear without the test naming it.
+
+### Failure categories by rule
+
+Each wrong answer gets one category: rejected (and why), a limit, a database error by SQLSTATE code (not by matching message text), wrong tables (it reads other tables than gold), wrong columns, or wrong rows. "Wrong tables" is a sign of a linking or schema mistake, not proof. Two different queries can still give the same answer, but this rule only runs when they didn't.
+
+### The result: the agent didn't beat the baseline
+
+On the 150 tuning questions with the local 7B model: baseline 12, agent 9, agent without the semantic layer 12, without linking 8, without repair 8. So none of the parts showed a gain. The correct questions also move both ways: the agent gets three the baseline misses, and misses six it gets. Those six are near misses, not one repeated mistake. With one run each, a difference of three or four questions out of 150 tells me nothing about whether a part helps. I report it as measured, because the plan says "including if there is none".
+
+What the runs do show:
+- Repair turns errors into SQL that runs (44 database errors without it, 22 with it), but that SQL is almost never right: one question was fixed by repair.
+- Linking had all the gold tables for 129 of 150 questions, so picking tables isn't the main problem. Writing the right SQL over them is.
+- The semantic layer doubles the prompt and the time, and here it bought nothing measurable.
+
+A failure category can mislead across runs: "wrong tables" went from 19 to 34, but it's only given to queries that ran, and the agent ran more queries. Compare categories only on the same denominator.
+

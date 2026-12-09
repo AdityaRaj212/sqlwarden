@@ -11,6 +11,7 @@ from sqlwarden import executor
 from sqlwarden.audit import AuditUnavailable
 from sqlwarden.config import DataSourceConfig, Limits
 from sqlwarden.safety import pipeline
+from sqlwarden.safety.allowlist import Accepted, check_sql
 from sqlwarden.safety.pipeline import run_checked
 from tests.audit_fakes import RecordingAudit
 from tests.conftest import TEST_SCHEMA
@@ -114,3 +115,26 @@ class TestFailClosed:
         with pytest.raises(AuditUnavailable):
             run_checked(conn, "SELECT name FROM items", source(), RecordingAudit(2), uuid4())
         assert len(executions) == 1  # it ran, but no result was returned
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT COUNT(*) FILTER (WHERE id > 1), COUNT(*) FROM items",
+        "SELECT DATE '2026-10-09' - INTERVAL '50 years', INTERVAL '3' DAY * 2",
+        "SELECT INTERVAL '1 year 2 months', INTERVAL '-1 day', INTERVAL '2 hours 30 minutes'",
+        "SELECT CURRENT_DATE - INTERVAL '1 day' < CURRENT_DATE",
+    ],
+)
+def test_widened_constructs_run_as_written(conn: psycopg.Connection, sql: str) -> None:
+    """The constructs added in M4: the regenerated SQL gives the same result as the text."""
+    verdict = check_sql(sql, TEST_SCHEMA, frozenset({"items"}))
+    assert isinstance(verdict, Accepted), verdict
+    limits = Limits()
+    original = executor.run_query(
+        conn, sql.replace("FROM items", f"FROM {TEST_SCHEMA}.items"), limits
+    )
+    regenerated = executor.run_query(conn, verdict.sql, limits)
+    assert isinstance(original, executor.QueryResult), original
+    assert isinstance(regenerated, executor.QueryResult), regenerated
+    assert original.rows == regenerated.rows

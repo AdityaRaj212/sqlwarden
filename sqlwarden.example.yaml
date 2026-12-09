@@ -1,4 +1,4 @@
-# Example configuration for the local development setup (milestones M1 and M2).
+# Example configuration for the local development setup (milestones M1 to M4).
 # Copy to sqlwarden.yaml (ignored by git) or pass it with --config.
 #
 # Secrets are never in this file: it names the environment variables that hold
@@ -38,10 +38,27 @@ data_sources:
       - superhero
       - superpower
     data_policy: public             # BIRD is public benchmark data (CC BY-SA 4.0)
+    # Columns never sampled and left out of the semantic files, as table.column:
+    # exclude_columns: [superhero.full_name]
+    # sample_values: false          # this source sends no sample values
     # limits: the defaults were chosen from M2's calibration (docs/verification.md);
     # override any of them here, for example:
     #   statement_timeout_ms: 10000
     #   max_cost: 2000000
+
+# The semantic files (`sqlwarden init superhero` writes superhero.generated.yaml and a
+# superhero.overrides.yaml starter here), relative to this file. Default: semantic
+semantic_dir: semantic
+
+# Sample values go to the model for every source by default (ADR 0011); public_only
+# limits them to sources marked public.
+sample_values: all
+
+# The agent's switches (ADR 0005); these defaults are what `sqlwarden ask` uses.
+agent:
+  semantic: true                    # descriptions, keys and sample values in the prompt
+  linking: true                     # the model picks tables first
+  max_attempts: 3                   # the first attempt and up to two repairs
 
 # Nothing runs unless the audit log can be written (ADR 0009). This is the default:
 audit:

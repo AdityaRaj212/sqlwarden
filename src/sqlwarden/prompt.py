@@ -1,4 +1,7 @@
-"""The M1 prompt and SQL extraction from a model's reply.
+"""The baseline's prompt (M1, ADR 0013) and SQL extraction from a model's reply.
+
+The agent builds its prompts through the context boundary (sqlwarden.context) and
+uses extract_sql from here.
 
 The question and the hint are untrusted (design section 1). The prompt does not try to
 defend against injection: whatever the model writes still has to pass the allowlist and

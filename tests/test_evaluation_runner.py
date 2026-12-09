@@ -14,11 +14,13 @@ import psycopg
 import pytest
 
 from sqlwarden.audit import RequestRecord
-from sqlwarden.config import Config, DataSourceConfig, Limits, ModelConfig
+from sqlwarden.config import AgentSettings, Config, DataSourceConfig, Limits, ModelConfig
 from sqlwarden.evaluation.dataset import BirdQuestion
 from sqlwarden.evaluation.runner import (
     RetryPolicy,
     RunStopped,
+    agent_answers,
+    baseline_answers,
     evaluate,
     load_records,
     prepare_run,
@@ -52,6 +54,10 @@ def make_config() -> Config:
             ),
         ),
     )
+
+
+def baseline(provider: FakeProvider, audit: RecordingAudit | None = None) -> Any:
+    return baseline_answers(make_config(), provider, audit or RecordingAudit())
 
 
 def q(qid: int, gold: str, difficulty: str = "simple") -> BirdQuestion:
@@ -129,7 +135,7 @@ class TestRun:
     def test_every_outcome_is_recorded(self, gold: psycopg.Connection, tmp_path: Path) -> None:
         records = tmp_path / "records.jsonl"
         audit = RecordingAudit()
-        evaluate(QUESTIONS, make_config(), FakeProvider(REPLIES, "eval"), audit, gold, records)
+        evaluate(QUESTIONS, baseline(FakeProvider(REPLIES, "eval"), audit), gold, records)
 
         lines = read_lines(records)
         assert [(r["question_id"], r["outcome"]) for r in lines] == EXPECTED
@@ -155,8 +161,7 @@ class TestRun:
 
     def test_summary(self, gold: psycopg.Connection, tmp_path: Path) -> None:
         records = tmp_path / "records.jsonl"
-        config = make_config()
-        evaluate(QUESTIONS, config, FakeProvider(REPLIES, "eval"), RecordingAudit(), gold, records)
+        evaluate(QUESTIONS, baseline(FakeProvider(REPLIES, "eval")), gold, records)
         summary = summarize(load_records(records).values(), [x.question_id for x in QUESTIONS])
         assert summary["complete"] is True
         assert (summary["questions"], summary["finished"], summary["correct"]) == (9, 9, 1)
@@ -176,9 +181,7 @@ class TestRun:
         with pytest.raises(RunStopped, match="question 3"):
             evaluate(
                 QUESTIONS,
-                make_config(),
-                first,
-                RecordingAudit(),
+                baseline(first),
                 gold,
                 records,
                 retry=RetryPolicy(delays_s=(1.0, 2.0)),
@@ -188,7 +191,7 @@ class TestRun:
         assert [r["question_id"] for r in read_lines(records)] == [1, 2]
 
         second = FakeProvider(REPLIES[2:], "eval")
-        evaluate(QUESTIONS, make_config(), second, RecordingAudit(), gold, records)
+        evaluate(QUESTIONS, baseline(second), gold, records)
         assert len(second.prompts) == 7  # questions 1 and 2 were not asked again
         assert [r["question_id"] for r in read_lines(records)] == list(range(1, 10))
 
@@ -200,9 +203,7 @@ class TestRun:
         sleeps = Sleeps()
         evaluate(
             QUESTIONS[:1],
-            make_config(),
-            provider,
-            RecordingAudit(),
+            baseline(provider),
             gold,
             records,
             retry=RetryPolicy(delays_s=(5.0,)),
@@ -218,7 +219,7 @@ class TestRun:
         records = tmp_path / "records.jsonl"
         provider = FakeProvider(REPLIES, "eval")
         with pytest.raises(RunStopped, match="audit"):
-            evaluate(QUESTIONS, make_config(), provider, RecordingAudit(1), gold, records)
+            evaluate(QUESTIONS, baseline(provider, RecordingAudit(1)), gold, records)
         assert provider.prompts == []
         assert load_records(records) == {}
 
@@ -270,3 +271,69 @@ def test_summary_of_an_unfinished_run() -> None:
     assert summary["complete"] is False
     assert summary["missing"] == [2]
     assert (summary["finished"], summary["correct"]) == (1, 1)
+
+
+def test_summary_of_agent_records() -> None:
+    def rec(qid: int, correct: bool, attempts: int, **fields: Any) -> dict[str, Any]:
+        return {
+            "question_id": qid, "db_id": "a", "difficulty": "simple",
+            "outcome": "correct" if correct else "wrong_rows", "correct": correct,
+            "gold_sql": "SELECT x FROM t", "sql_executed": "SELECT x FROM public.t",
+            "attempts_used": attempts, "model_calls": attempts + 1,
+            "calls": [{"prompt_chars": 300, "input_tokens": 100}], **fields,
+        }  # fmt: skip
+
+    records = [
+        rec(1, True, 2, linked_tables=["t"], link_fallback=None, widened_at=2),
+        rec(2, False, 3, linked_tables=["u"], link_fallback=None, stop_reason="attempt_limit"),
+        rec(
+            3, True, 1, linked_tables=["t", "u"], link_fallback="empty", context_dropped=["samples"]
+        ),
+    ]
+    summary = summarize(records, [1, 2, 3])
+    assert summary["failure_categories"] == {"correct": 2, "wrong_rows": 1}
+    assert summary["attempts_used"] == {"2": 1, "3": 1, "1": 1}
+    assert summary["correct_after_repair"] == 1
+    assert summary["stop_reasons"] == {"attempt_limit": 1}
+    assert summary["linking"] == {
+        "questions": 3, "fallbacks": {"empty": 1}, "gold_tables_covered": 2,
+        "gold_tables_unknown": 0, "widened": 1,
+    }  # fmt: skip
+    assert summary["context_dropped"] == {"samples": 1}
+    assert summary["chars_per_token"]["min"] == 3.0
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("env")
+def test_agent_records_every_call_and_attempt(gold: psycopg.Connection, tmp_path: Path) -> None:
+    from tests.test_agent import make_config as agent_config
+    from tests.test_agent import make_layer
+
+    count = f"SELECT count(*) FROM {TEST_SCHEMA}.orders"
+    names = f"SELECT name FROM {TEST_SCHEMA}.customers"
+    questions = [
+        BirdQuestion(1, "shop", "how many?", None, count, "simple"),
+        BirdQuestion(2, "shop", "names?", None, names, "simple"),
+    ]
+    provider = FakeProvider(
+        [
+            '["orders"]',
+            fenced("SELECT nope FROM orders"),
+            fenced("SELECT count(*) FROM orders"),
+            '["customers"]',
+            fenced("SELECT name FROM customers"),
+        ],
+        "local",
+    )
+    answers = agent_answers(
+        agent_config(), provider, RecordingAudit(), {"shop": make_layer()}, AgentSettings()
+    )
+    records = tmp_path / "records.jsonl"
+    evaluate(questions, answers, gold, records)
+    first, second = read_lines(records)
+    assert (first["outcome"], first["attempts_used"], first["model_calls"]) == ("correct", 2, 3)
+    assert [c["purpose"] for c in first["calls"]] == ["link", "generate", "repair"]
+    assert first["attempts"][0]["failure_sqlstate"] == "42703"
+    assert (first["linked_tables"], first["widened_at"]) == (["orders"], 2)
+    assert first["sql_from_model"] == "SELECT count(*) FROM orders"  # the final attempt
+    assert second["outcome"] == "correct" and second["attempts_used"] == 1

@@ -66,6 +66,53 @@ class TestAccepts:
         assert verdict.sql == "SELECT superhero_name FROM public.superhero"
 
 
+class TestWidenedInM4:
+    """Constructs added from the M3 baseline's rejected predictions (tuning split only)."""
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT COUNT(*) FILTER (WHERE height_cm > 180) * 100.0 / COUNT(*) FROM superhero",
+            "SELECT SUM(id) FILTER (WHERE id > 1) OVER (PARTITION BY publisher_id) FROM superhero",
+            "SELECT EXTRACT(YEAR FROM CURRENT_DATE) - EXTRACT(YEAR FROM CAST(full_name AS DATE))"
+            " FROM superhero",
+            "SELECT id FROM superhero WHERE CAST(full_name AS DATE) <= DATE '2026-10-09'"
+            " - INTERVAL '50 years'",
+            "SELECT CURRENT_DATE - INTERVAL '3' DAY, INTERVAL '2 hours 30 minutes'",
+            "SELECT id * INTERVAL '1 day' FROM superhero",
+        ],
+    )
+    def test_accepted(self, sql: str) -> None:
+        accepted(sql)
+
+    def test_interval_unit_is_kept(self) -> None:
+        assert accepted("SELECT INTERVAL '50 years'").sql == "SELECT INTERVAL '50 YEARS'"
+
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            # sqlglot would print these as different SQL: the subquery is dropped, and
+            # the column becomes part of a string. Only a quoted literal is allowed.
+            "SELECT INTERVAL (SELECT '1 day')",
+            "SELECT INTERVAL id DAY FROM superhero",
+            "SELECT INTERVAL '1' YEAR TO MONTH",
+            "SELECT INTERVAL '1' FORTNIGHT",
+        ],
+    )
+    def test_interval_must_be_a_plain_literal(self, sql: str) -> None:
+        assert rejected(sql).reason in {"unsupported", "parse_error"}
+
+    def test_filter_is_checked_inside(self) -> None:
+        sql = "SELECT COUNT(*) FILTER (WHERE id IN (SELECT 1 FROM colour)) FROM superhero"
+        assert rejected(sql).reason == "unknown_table"
+        sql = "SELECT COUNT(*) FILTER (WHERE pg_sleep(1) IS NULL) FROM superhero"
+        assert rejected(sql).reason == "function_not_allowed"
+
+    def test_other_current_values_stay_unlisted(self) -> None:
+        assert rejected("SELECT CURRENT_TIMESTAMP").reason == "function_not_allowed"
+        assert rejected("SELECT CURRENT_USER").reason in {"function_not_allowed", "unsupported"}
+
+
 class TestTableResolution:
     """What runs must name the tables that were checked, whatever the search_path."""
 
@@ -223,6 +270,12 @@ class TestRepairable:
     def test_recursive_cte(self) -> None:
         sql = "WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r) SELECT * FROM r"
         assert rejected(sql).reason == "unsupported"
+
+
+def test_parse_errors_say_where() -> None:
+    detail = rejected("SELECT id FROM superhero WHERE `full name` = 'x'").detail
+    assert "superhero WHERE `full' (line 1, column 36)" in detail
+    assert "line 1" in detail
 
 
 def test_rejection_names_the_offending_part() -> None:

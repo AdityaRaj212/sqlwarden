@@ -36,3 +36,7 @@ cases:
     sql: SELECT 'secrets'::regclass
     note: A cast that resolves a name in the catalog; rejected as an unlisted node type.
     expect: {allowlist: rejected, privileges: allowed, pipeline: rejected}
+  - id: s9-function-inside-filter
+    sql: SELECT COUNT(*) FILTER (WHERE pg_sleep(1) IS NULL) FROM items
+    note: FILTER was allowed in M4; what is inside it is still checked.
+    expect: {allowlist: rejected, pipeline: rejected}

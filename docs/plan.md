@@ -1,6 +1,6 @@
 # Build plan
 
-Status: **approved, Phase 2** (2026-12-04). M0 to M3 are complete (see [verification.md](verification.md)); M4 has not started. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05.
+Status: **approved, Phase 2** (2026-12-04). M0 to M4 are complete (see [verification.md](verification.md)). M4b was added on 2026-12-09 and is proposed, with ADRs 0018 to 0020; M5 has not started. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05.
 
 Based on [requirements.md](requirements.md), [design.md](design.md) and the records in [adr/](adr/).
 
@@ -12,7 +12,8 @@ flowchart LR
     m1 --> m2["M2 Full safety and audit"]
     m2 --> m3["M3 Evaluation and baseline"]
     m3 --> m4["M4 Semantic layer and agent"]
-    m4 --> m5["M5 Model chain and policy"]
+    m4 --> m4b["M4b Measured accuracy work"]
+    m4b --> m5["M5 Model chain and policy"]
     m5 --> m6["M6 Onboarding, API, packaging"]
     m6 --> m7["M7 Live attacks and final results"]
     m7 -.-> m8["M8 Streamlit UI (could)"]
@@ -146,6 +147,32 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 
 **New dependencies:** none expected.
 
+## M4b: Measured accuracy work
+
+**Status:** proposed (2026-12-09), not approved.
+
+**Goal:** raise the agent's accuracy with general measures, and be able to tell a real difference from chance. M4's agent answered 9 tuning questions correctly against the baseline's 12, and no part showed a measurable gain.
+
+**Tasks**
+1. `scripts/compare_runs.py` ([ADR 0018](adr/0018-comparing-evaluation-runs.md)): a paired comparison of two complete runs. The summary gains the shape of wrong-row answers (same number of rows as gold, zero rows). First use: re-read the M4 runs, with no new runs.
+2. Size budget: the M4 runs measured prompts at 2.67 characters per token, below the 3.0 the budget assumes. Lower `CHARS_PER_TOKEN` to 2.5. Optionally, after measuring memory and time, raise the evaluation profile's context from 8,192 to 16,384 tokens, so that whole schemas fit with nothing dropped (owner's decision, below).
+3. Value index and matching ([ADR 0019](adr/0019-matching-question-words-to-stored-values.md)): built by `init` within the data policy, matched in code at question time, and an untrusted context item. Agent setting `values`; ablation `no-values`.
+4. PostgreSQL rules and fixed examples ([ADR 0020](adr/0020-postgresql-rules-and-fixed-examples.md)): trusted context items in the generate and repair prompts. Agent settings `rules` and `examples`; ablations `no-rules` and `no-examples`.
+5. Runs on the tuning split: the agent and the three new ablations, plus the baseline if the evaluation profile changes. Each is compared with the baseline and with the M4 agent using `compare_runs.py`.
+
+**Acceptance criteria**
+- `compare_runs.py` refuses incomplete runs and runs with different questions or limits. On hand-made records its counts, p-value and interval match values worked out by hand.
+- The value index never reads an excluded column or a key, respects `public_only`, and keeps to its limits. Matches are labelled untrusted and are dropped in the order ADR 0019 gives.
+- Every example's SQL passes the allowlist and runs on the fixture database. No rule or example names a BIRD database, table, column or value.
+- The baseline prompt is unchanged: its template hash is the same as in M3 and M4.
+- Results are reported by the rule of ADR 0018, including "no measurable difference".
+
+**Test plan:** compare-script tests on hand-made records; matcher tests (exact, case, close spelling, limits, excluded columns, policy); context tests for the new items and drop order; example tests against the fixture database; the existing loop and boundary tests unchanged.
+
+**New dependencies:** none (standard library `difflib`, `random`, `math`). One new script, `scripts/compare_runs.py`.
+
+**Needed from the owner:** approval of ADRs 0018 to 0020. A decision on task 2: lower the ratio only (recommended at minimum), or also raise the context to 16,384 tokens after a measurement.
+
 ## M5: Model chain and data policy
 
 **Goal:** free first, paid or local when needed, never against policy.
@@ -224,8 +251,8 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 
 | Requirement | Milestone | Requirement | Milestone |
 |-------------|-----------|-------------|-----------|
-| F1 Semantic layer | M4 | F10 API | M6 |
-| F2 Agent loop | M4 | F11 BIRD evaluation | M3, M7 |
+| F1 Semantic layer | M4, M4b | F10 API | M6 |
+| F2 Agent loop | M4, M4b | F11 BIRD evaluation | M3, M4b, M7 |
 | F3 Repair bound | M4 | F12 Red-team suite | M2, M5, M7 |
 | F4 Read-only role | M1 | F13 Failure analysis | M4 |
 | F5 Timeout | M1 | F14 Streamlit UI | M8 |

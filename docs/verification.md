@@ -437,3 +437,170 @@ Reading the database errors, many are column names the model guessed: for exampl
 `district_type` for `"District Type"`, and columns that do not exist in that table. The
 plain schema has no descriptions or example values, which M4 adds. No count is given
 here because no script categorises database errors yet (M4, failure analysis).
+
+## M4: semantic layer and agent
+
+Measured on 2026-12-08 and 2026-12-09 on the development machine, PostgreSQL 18.7,
+Ollama 0.40.21, `qwen2.5-coder:7b` at the pinned digest. Everything here is on the
+tuning split; no held-out question was run.
+
+### Widening the allowlist
+
+From the four M3 baseline predictions rejected for valid PostgreSQL (above), and
+nothing else:
+
+| Added | Rule | Red-team cases |
+|---|---|---|
+| `FILTER (WHERE ...)` on aggregates | The node is allowed; everything inside it is checked as before | `s9-function-inside-filter`, `s10-out-of-scope-inside-filter` |
+| `CURRENT_DATE` | The function is allowed; `CURRENT_TIMESTAMP` and `NOW()` stay rejected | — |
+| `INTERVAL` literals | Only a quoted string with at most one plain unit (`YEAR` to `SECOND`) | `s11-interval-hides-a-subquery`, `s11-interval-from-a-column`, `s11-interval-literal-runs-as-written` |
+
+The `INTERVAL` rule comes from a parser differential found while adding it: sqlglot
+reads `INTERVAL (SELECT value FROM secrets)` but prints `SELECT INTERVAL`, dropping the
+subquery, and prints `INTERVAL id DAY` as `INTERVAL 'id DAY'`. Either way the SQL that
+would run is not the SQL that was checked. A test runs each new construct as written
+and as regenerated on PostgreSQL and compares the results
+(`tests/test_pipeline.py::test_widened_constructs_run_as_written`).
+
+After widening, the 150 tuning gold queries get the same verdicts as in M2 (146
+accepted, 4 `WITH RECURSIVE` rejected). The four M3 predictions are accepted, and the
+other seven M3 rejections are still rejected for the same reasons. `CURRENT_DATE` makes
+an answer depend on the day it runs; no gold query uses it.
+
+### Semantic files for BIRD
+
+`scripts/bird_semantic.py` (output `runs/m4/bird_semantic.json`): `init` for each of the
+11 databases with the `bird_reader` role, then overrides from BIRD's
+`database_description` CSV files. Key columns are not sampled; samples are the first
+three distinct non-null values among a column's first 100, cut to 40 characters.
+
+| Database | Columns | Sampled | Described | With value notes | Whole schema (characters) | Over the budget, drops |
+|---|---|---|---|---|---|---|
+| california_schools | 89 | 87 | 45 | 37 | 18,249 | nothing |
+| card_games | 115 | 107 | 92 | 52 | 19,073 | samples |
+| codebase_community | 71 | 56 | 71 | 8 | 9,416 | nothing |
+| debit_card_specializing | 21 | 17 | 3 | 1 | 2,071 | nothing |
+| european_football_2 | 199 | 166 | 98 | 56 | 20,859 | samples |
+| financial | 55 | 39 | 51 | 18 | 6,537 | nothing |
+| formula_1 | 94 | 64 | 66 | 19 | 11,835 | nothing |
+| student_club | 48 | 33 | 45 | 17 | 8,171 | nothing |
+| superhero | 31 | 12 | 31 | 8 | 6,181 | nothing |
+| thrombosis_prediction | 64 | 60 | 55 | 45 | 7,781 | nothing |
+| toxicology | 11 | 3 | 11 | 5 | 2,102 | nothing |
+
+- One CSV row names a column the table does not have (`formula_1.constructors.wins`);
+  it is skipped.
+- "Whole schema" is the prompt with every table, as with linking off or after a linking
+  fallback, measured with a placeholder question. The budget is 18,432 characters:
+  (8,192 context − 2,048 output tokens) × 3 characters per token.
+- Why 3: the agent's budget assumes at least 3 characters per prompt token. The M4
+  baseline run's prompts are the M3 prompts, and its summary measures the ratio from
+  Ollama's own token counts (below).
+
+### First smoke runs, and what they changed
+
+A first run of the agent on six tuning questions (IDs 3, 5, 6, 9, 13, 21; all
+`california_schools`) repaired nothing. In each failed question the model returned the
+identical SQL in all three attempts. The feedback showed only the last attempt, so once
+a repair repeated the SQL, the next prompt was byte-for-byte the previous one, and at
+temperature 0 so was the reply. Two changes followed, both general rather than
+specific to these questions:
+
+- A repair that returns the same SQL as the attempt before stops the loop
+  (`repeated`).
+- Feedback says what the agent knows for sure: for an undefined column, which tables
+  have a column of that name ("A column "District Type" is in table frpm."); for a
+  parse error, where sqlglot stopped; and if the SQL used backticks, that PostgreSQL
+  quotes names with double quotes.
+
+On the second smoke run, two of the six (13 and 21) got rows on the second attempt,
+though not the right rows; none of the six was correct in either run, nor in the M3
+baseline.
+
+### Results on the tuning split
+
+Five runs of `scripts/evaluate.py` on the 150 tuning questions, on 2026-12-09. All five
+have the same code hash (`0d4bbec8…`, checked against the working tree after the runs),
+configuration, prompt template and semantic files, and each ran in one session. Output
+in `runs/m4/<run-id>/` (not committed). From each `summary.json`:
+
+| Run | Correct | Database error | Rejected | Wrong rows | Wrong columns | Other |
+|---|---|---|---|---|---|---|
+| `baseline-tuning` | **12 (8.0%)** | 56 | 7 | 70 | 5 | — |
+| `agent-tuning` | **9 (6.0%)** | 22 | 4 | 108 | 7 | — |
+| `agent-no-semantic-tuning` | **12 (8.0%)** | 28 | 2 | 100 | 8 | — |
+| `agent-no-linking-tuning` | **8 (5.3%)** | 25 | 1 | 107 | 9 | — |
+| `agent-no-repair-tuning` | **8 (5.3%)** | 44 | 9 | 82 | 6 | 1 cost limit |
+
+Questions answered correctly, by ID, read from each `records.jsonl`:
+
+| Run | Correct questions |
+|---|---|
+| Baseline (M4, and M3) | 49, 63, 98, 103, 183, 248, 255, 333, 388, 432, 484, 496 |
+| Agent | 49, 57, 98, 183, 192, 248, 255, 333, 337 |
+| No semantic layer | 49, 118, 183, 240, 255, 333, 337, 388, 432, 469, 484, 496 |
+| No linking | 49, 116, 183, 255, 333, 337, 469, 475 |
+| No repair | 49, 57, 98, 183, 192, 255, 333, 337 |
+
+Model use, from the summaries (per question; tokens are Ollama's counts summed over the
+question's calls):
+
+| Run | Model calls | Input tokens, median / 90th percentile | Model time, median / 90th percentile | Model time, total |
+|---|---|---|---|---|
+| Baseline | 150 | 559.5 / 846 | 7.4 s / 11.8 s | 1,517 s |
+| Agent | 377 | 2,456 / 9,800 | 16.3 s / 50.8 s | 3,875 s |
+| No semantic layer | 374 | 1,122.5 / 2,400 | 11.2 s / 24.9 s | 2,372 s |
+| No linking | 228 | 3,464 / 8,017 | 8.8 s / 25.3 s | 2,078 s |
+| No repair | 300 | 2,047 / 5,438 | 12.2 s / 32.4 s | 2,631 s |
+
+**The agent did not improve on the baseline with this model.** It answered 9 questions
+correctly against the baseline's 12, and no component showed a gain when removed one at
+a time: without the semantic layer 12, without linking 8, without repair 8. Each
+difference is a few questions out of 150, and the correct sets move in both directions:
+the agent answers 57, 192 and 337, which the baseline misses, and misses 63, 103, 388,
+432, 484 and 496. Reading the six it lost, they are near misses rather than one kind of
+mistake. For example, 388 filters `crp LIKE '+%'` where the gold has `'%+'`, and 103 is
+the same SQL in the agent and no-semantic runs but differs from the baseline's correct
+one. Each configuration ran once, at temperature 0. How much a result moves when the
+prompt changes slightly is not measured, so differences of this size do not show that a
+component helps or hurts.
+
+What the runs do show, by component:
+
+- **Repair makes SQL run, rarely right.** Database errors fall from 44 without repair to
+  22 with it, but those questions become wrong rows: one question was correct after a
+  repair in the agent run (two without the semantic layer). Attempts used: 96 questions
+  one, 31 two, 23 three. The loop stopped as `repeated` 19 times and at the attempt limit
+  7 times.
+- **Linking finds the tables.** The tables of the gold SQL were all in the linked set for
+  129 of 150 questions. Five replies named unknown tables and fell back to the whole
+  schema, and 22 questions were widened after a missing-name error. The failure category
+  `wrong_tables` rises from 19 (baseline) to 34 (agent), but that category is only given
+  to queries that ran, and the agent ran more of them, so the two numbers are not
+  comparable.
+- **The semantic layer costs prompt size.** BIRD's descriptions and sample values make
+  the median prompt about twice as long as without them (input tokens above). With the
+  semantic layer, 12 questions dropped sample values to fit the budget (43 without
+  linking).
+- **Time.** The agent takes about 2.5 times the baseline's model time in total.
+
+**The budget's assumption did not hold.** The baseline's prompts measured 3.06 to 4.30
+characters per token, as in M3. The agent's prompts went as low as 2.67 (median 3.51),
+and 69 of the agent run's 377 calls were below 3.0 (read from the records). Descriptions,
+sample values and quoted names tokenise more densely than the plain schema. The largest
+single prompt was 6,019 tokens, under the 6,144 (8,192 − 2,048) the budget is meant to
+guarantee, so no prompt was rejected and no reply was cut because of it. Question 113's
+reply reached the 2,048-token output limit in the agent run as in M3. Its prompt and
+reply together are 8,066 tokens, within the context, so the cause is the model, not the
+budget. A prompt of the full 18,432 characters at 2.67 characters per token would be
+about 6,900 tokens. Ollama would accept it, since `truncate: false` rejects only a prompt
+larger than the whole context, but the reply would have about 1,290 tokens left instead
+of 2,048. The constant is unchanged in these runs; changing it is an open decision.
+
+**The widening, measured.** The M4 baseline's SQL is identical to M3's for every
+question, and so is the set of correct questions. The four predictions that M3 rejected
+for valid PostgreSQL now run, and all four fail in the database: 57 divides by zero,
+239 repeats an alias, 442 calls a function that does not exist, 467 names a missing
+column. Question 57 is correct in the agent and no-repair runs, with a `CASE`
+expression rather than `FILTER`, so the widening itself has not yet turned an answer
+correct.

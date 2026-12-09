@@ -2,7 +2,7 @@
 
 Text-to-SQL analytics agent with defense-in-depth safety, a BIRD benchmark harness and a red-team suite (Python, FastAPI, PostgreSQL).
 
-**Status: early build (milestone M3 of 8).** One question can be asked from the command line against one configured data source. The safety layers are complete and attacked by a red-team suite of fixed hostile SQL. A request is recorded in an audit log before anything runs, and nothing runs if it cannot be. An evaluation harness scores questions on BIRD Mini-Dev the way the official scorer does, and a baseline (one prompt, one model call) has been measured on the tuning split. The agent and the model chain are still planned.
+**Status: early build (milestone M4 of 8).** A question can be asked from the command line against one configured data source, and an agent answers it: it picks the relevant tables, writes SQL from a semantic layer (descriptions, keys, sample values) and repairs failed attempts. The safety layers are complete and attacked by a red-team suite of fixed hostile SQL. A request is recorded in an audit log before anything runs, and nothing runs if it cannot be. An evaluation harness scores questions on BIRD Mini-Dev the way the official scorer does; the baseline, the agent and its ablations have been measured on the tuning split. The model chain, the data policy for private sources and the API are still planned.
 
 ## Goal
 
@@ -14,10 +14,10 @@ The intended scope of v1. Items marked *(partly built)* exist in a first form; e
 
 ### Must
 
-- Semantic layer
+- Semantic layer *(built: `sqlwarden init` drafts it from the catalog; hand-edited overrides; checked against the configuration and the database)*
 - Model chain with fallback from free to paid models, with a per-database data policy
 - Connect any PostgreSQL database through one configuration file and setup checks
-- Agent loop with schema linking and self-repair *(partly built: one attempt, no linking or repair)*
+- Agent loop with schema linking and self-repair *(built: linking with foreign-key expansion and fallback; up to 3 attempts)*
 - Safety layers:
   - read-only database role *(built: generated role SQL, read-only transaction)*
   - statement timeout *(built)*
@@ -25,12 +25,12 @@ The intended scope of v1. Items marked *(partly built)* exist in a first form; e
   - EXPLAIN cost limit *(built)*
   - row limit and result size cap *(built)*
   - audit log *(built: separate database, insert-only role, fails closed)*
-- BIRD evaluation: baseline vs agent *(partly built: the harness and the baseline on the tuning split; the agent is M4)*
+- BIRD evaluation: baseline vs agent *(partly built: baseline, agent and ablations on the tuning split; held-out results are planned for M7)*
 - Red-team suite *(partly built: fixed hostile SQL, each layer alone and the whole pipeline; live-model attacks are planned)*
 
 ### Should
 
-- Failure analysis by category
+- Failure analysis by category *(built: rule-based categories in every run summary)*
 
 ### Could
 
@@ -54,7 +54,7 @@ Python, PostgreSQL, sqlglot, psycopg, Pydantic, httpx; FastAPI is planned. A con
 
 ## Development
 
-What exists so far (milestones M0 to M3): a development database, scripts that download and load BIRD Mini-Dev, a fixed evaluation split, a local-model check, `sqlwarden ask`, which answers one question about one data source with a local model, the complete safety pipeline with an audit log, a red-team suite of fixed hostile SQL, and an evaluation harness with a measured baseline. There is no API, agent loop or model chain yet.
+What exists so far (milestones M0 to M4): a development database, scripts that download and load BIRD Mini-Dev, a fixed evaluation split, a local-model check, `sqlwarden init`, which drafts a data source's semantic file, `sqlwarden ask`, which answers one question about one data source with the agent and a local model, the complete safety pipeline with an audit log, a red-team suite of fixed hostile SQL, and an evaluation harness with measured baseline, agent and ablation runs. There is no API or model chain yet.
 
 Requirements: [uv](https://docs.astral.sh/uv/) and Docker.
 
@@ -97,17 +97,23 @@ uv run python scripts/bird_role.py      # read-only role bird_reader (developmen
 uv run python scripts/audit_setup.py    # audit database and its insert-only role
 export BIRD_READER_DSN=postgresql://bird_reader:bird_reader_dev_only@127.0.0.1:54318/bird
 export SQLWARDEN_AUDIT_DSN=postgresql://sqlwarden_audit_writer:sqlwarden_audit_writer_dev_only@127.0.0.1:54318/sqlwarden_audit
+uv run sqlwarden init superhero --config sqlwarden.example.yaml   # semantic/superhero.*.yaml
 uv run sqlwarden ask superhero "How many superheroes are published by Marvel Comics?" \
     --config sqlwarden.example.yaml
 ```
 
-It prints the request ID, the model, the SQL that ran and the rows. What happens to a question:
+`init` reads the configured tables from the catalog with the source's read-only role and writes `semantic/superhero.generated.yaml` (columns, types, keys, a few truncated sample values). It lists the sampled columns for review. Descriptions go in `semantic/superhero.overrides.yaml`, which `init` creates once and never changes. Running `init` again after a schema change replaces only the generated file.
+
+`ask` prints the request ID, the model, the tables linking chose, any failed attempts, the SQL that ran and the rows. What happens to a question:
 
 1. The data source must be marked `public`; private sources are refused until the data policy exists (M5).
-2. The request is written to the audit log. If the audit log cannot be written, at this step or any later one, nothing runs and no result is returned.
-3. The schema of the source's configured tables is read with its read-only role and sent to the model with the question. The model call is recorded.
-4. The allowlist checks the SQL, denying by default: one query; no writes, locks or recursion anywhere in it; only the source's tables (or CTEs in scope); only listed node types, functions and data types. A rejection is printed and recorded with its reason.
-5. The SQL regenerated from the checked tree, with every table qualified by its schema, runs in a read-only transaction with a statement timeout. `EXPLAIN` rejects it first if its estimated cost is over the limit. A server-side cursor fetches at most the row limit plus one row, and stops if the result grows past the size cap. The transaction is always rolled back, and the outcome is recorded.
+2. The semantic files are checked against the configuration and the database; if they do not match, the source is not used until `init` runs again.
+3. The request is written to the audit log. If the audit log cannot be written, at this step or any later one, nothing runs and no result is returned.
+4. Linking: the model gets the table and column names and picks the tables it needs. Tables that connect them through foreign keys are added; a bad reply falls back to the whole schema. Every model call is recorded.
+5. The model writes SQL from those tables' descriptions, keys and sample values. Each part of the prompt is labelled with where it came from and whether it is trusted. If the prompt would not fit the model's context, sample values are dropped first, then value notes, then descriptions.
+6. The allowlist checks the SQL, denying by default: one query; no writes, locks or recursion anywhere in it; only the source's tables (or CTEs in scope); only listed node types, functions and data types. A rejection is recorded with its reason.
+7. The SQL regenerated from the checked tree, with every table qualified by its schema, runs in a read-only transaction with a statement timeout. `EXPLAIN` rejects it first if its estimated cost is over the limit. A server-side cursor fetches at most the row limit plus one row, and stops if the result grows past the size cap. The transaction is always rolled back, and the outcome is recorded.
+8. A parse error, an unknown table or function, a database error, the cost limit or the timeout is repaired: the next prompt shows the SQL and what went wrong, up to 3 attempts. A write, DDL, more than one statement or anything that is not a query stops the request at once, and so does a repair that repeats the SQL before it.
 
 The limits were chosen from measurements of the tuning split's gold SQL ([verification.md](docs/verification.md#m2-safety-pipeline)).
 
@@ -129,11 +135,14 @@ Tests that call the real model run only on request: `uv run pytest -m model`.
 With the same setup as above (database, `bird_reader`, audit database, Ollama with the pinned model):
 
 ```bash
-uv run python scripts/gold_self_check.py                         # every gold query scored against itself
-uv run python scripts/evaluate.py --run-id baseline-tuning       # the baseline on the 150 tuning questions
+uv run python scripts/gold_self_check.py                          # every gold query scored against itself
+uv run python scripts/bird_semantic.py                            # semantic files for the 11 BIRD databases
+uv run python scripts/evaluate.py --harness baseline              # plain prompt, one call (ADR 0013)
+uv run python scripts/evaluate.py --harness agent                 # linking, semantic layer, repair
+uv run python scripts/evaluate.py --harness agent --ablation no-semantic   # or no-linking, no-repair
 ```
 
-Each question goes through the same pipeline as `sqlwarden ask`, recorded in the audit log, and is scored against its gold SQL by BIRD's rule (the results are equal as sets of rows). Results go to `runs/m3/<run-id>/`: the run's identity (dataset, model digest, prompt, limits, code hash), one record per question and a summary. Running the same command again resumes an interrupted run. Only tuning questions can be run so far; held-out results come with the agent.
+`bird_semantic.py` runs `init` for each BIRD database and writes its overrides from BIRD's own column descriptions (`database_description/*.csv`, written by the dataset's authors, not derived from gold SQL), into gitignored `data/bird/semantic/`. Each question goes through the same code as `sqlwarden ask`, recorded in the audit log, and is scored against its gold SQL by BIRD's rule (the results are equal as sets of rows). Results go to `runs/m4/<run-id>/`: the run's identity (dataset, model digest, harness and its settings, prompt and semantic file hashes, limits, code hash), one record per question with every model call and attempt, and a summary with rule-based failure categories. Running the same command again resumes an interrupted run. Only tuning questions can be run; held-out results are planned for M7.
 
 To check the scorer against the official BIRD code, which runs in a throwaway environment and is not a project dependency:
 
@@ -144,7 +153,7 @@ uv run --no-project --python 3.14 --with psycopg2-binary --with pymysql --with f
     runs/m3/gold_self_check.jsonl runs/m3/baseline-tuning/records.jsonl
 ```
 
-The baseline's result and what it shows are in [docs/verification.md](docs/verification.md#m3-evaluation-harness-and-baseline).
+The results and what they show are in [docs/verification.md](docs/verification.md): the M3 baseline in [M3](docs/verification.md#m3-evaluation-harness-and-baseline), the agent and ablations in [M4](docs/verification.md#m4-semantic-layer-and-agent). In short: on the 150 tuning questions with the local 7B model, the agent has not improved on the baseline (9 correct against 12), and no single part of it showed a measurable gain.
 
 ## Documentation
 
@@ -152,7 +161,7 @@ The baseline's result and what it shows are in [docs/verification.md](docs/verif
 - [System design](docs/design.md) (approved)
 - [Architecture decision records](docs/adr/) (approved)
 - [Build plan](docs/plan.md) (approved)
-- [Verification of assumptions, safety measurements and evaluation checks](docs/verification.md) (M0, M2, M3; M1's check is in ADR 0017)
+- [Verification of assumptions, safety measurements and evaluation results](docs/verification.md) (M0, M2, M3, M4; M1's check is in ADR 0017)
 - [Learning notes](docs/learning-notes.md)
 - Contributor and agent conventions: [CLAUDE.md](CLAUDE.md)
 
@@ -166,7 +175,8 @@ The baseline's result and what it shows are in [docs/verification.md](docs/verif
   - [x] M1: First end-to-end question
   - [x] M2: Full safety pipeline and audit
   - [x] M3: Evaluation harness and baseline
-  - [ ] M4: Semantic layer and agent
+  - [x] M4: Semantic layer and agent
+  - [ ] M5: Model chain and data policy
 
 ## License
 

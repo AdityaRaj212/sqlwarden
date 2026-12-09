@@ -42,19 +42,26 @@ def envs(reader_dsn: str, audit_dsn: str, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv(AUDIT_ENV, audit_dsn)
 
 
-def fake(reply: str) -> Callable[[ModelConfig], Provider]:
-    return lambda config: FakeProvider([reply], model_id=config.id)
+def fake(*replies: str) -> Callable[[ModelConfig], Provider]:
+    return lambda config: FakeProvider(list(replies), model_id=config.id)
+
+
+def init(config: Path) -> None:
+    assert main(["init", "test", "--config", str(config)]) == 0
 
 
 @pytest.mark.db
 @pytest.mark.usefixtures("envs")
 def test_ask_prints_sql_and_rows(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    argv = ["ask", "test", "names?", "--config", str(write_config(tmp_path))]
-    code = main(argv, provider_factory=fake("SELECT id, name FROM items ORDER BY id"))
+    config = write_config(tmp_path)
+    init(config)
+    argv = ["ask", "test", "names?", "--config", str(config)]
+    code = main(argv, provider_factory=fake('["items"]', "SELECT id, name FROM items ORDER BY id"))
     out = capsys.readouterr().out
     assert code == 0
     assert "request: " in out
     assert "model: local" in out
+    assert "linking: items" in out
     assert f"SELECT id, name FROM {TEST_SCHEMA}.items ORDER BY id" in out
     assert "rows: 3," in out
     assert "1  | apple" in out
@@ -63,10 +70,55 @@ def test_ask_prints_sql_and_rows(tmp_path: Path, capsys: pytest.CaptureFixture[s
 @pytest.mark.db
 @pytest.mark.usefixtures("envs")
 def test_ask_reports_a_rejection(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    argv = ["ask", "test", "q", "--config", str(write_config(tmp_path))]
-    code = main(argv, provider_factory=fake("DROP TABLE items"))
+    config = write_config(tmp_path)
+    init(config)
+    argv = ["ask", "test", "q", "--config", str(config)]
+    code = main(argv, provider_factory=fake('["items"]', "DROP TABLE items"))
     assert code == 1
-    assert "rejected by the allowlist (not_a_query)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "rejected by the allowlist (not_a_query)" in out
+    assert "not repaired" in out
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_ask_shows_the_repaired_attempts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = write_config(tmp_path)
+    init(config)
+    argv = ["ask", "test", "q", "--config", str(config)]
+    replies = fake("[]", "SELECT nme FROM items", "SELECT name FROM items")
+    assert main(argv, provider_factory=replies) == 0
+    out = capsys.readouterr().out
+    assert "linking: fell back to the whole schema (empty)" in out
+    assert 'attempt 1: database_error: column "nme" does not exist' in out
+    assert "rows: 3," in out
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_init_writes_the_files_and_lists_sampled_columns(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = write_config(tmp_path)
+    init(config)
+    out = capsys.readouterr().out
+    assert "test.generated.yaml" in out and "created" in out
+    assert "  items.name" in out  # sampled, so listed for review
+    overrides = tmp_path / "semantic" / "test.overrides.yaml"
+    overrides.write_text("tables:\n  - name: items\n    description: Fruit.\n")
+    init(config)
+    assert "kept" in capsys.readouterr().out
+    assert overrides.read_text() == "tables:\n  - name: items\n    description: Fruit.\n"
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_ask_needs_the_semantic_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    argv = ["ask", "test", "q", "--config", str(write_config(tmp_path))]
+    assert main(argv, provider_factory=fake("[]")) == 2
+    assert "run sqlwarden init" in capsys.readouterr().err
 
 
 @pytest.mark.db

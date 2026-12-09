@@ -1,12 +1,12 @@
-"""The single-attempt flow end to end, with a fake model and the test database."""
+"""The baseline (ADR 0013): one prompt, one attempt, with a fake model and the test database."""
 
 import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from sqlwarden import ask as ask_module
-from sqlwarden.ask import AskResult, SourceNotAllowed
+from sqlwarden.answer import Answer, SourceNotAllowed
 from sqlwarden.audit import AuditLog, AuditUnavailable, PostgresAuditLog
+from sqlwarden.baseline import answer_baseline
 from sqlwarden.config import Config, DataSourceConfig, ModelConfig
 from sqlwarden.providers.fake import FakeProvider
 from sqlwarden.schema_info import SchemaError
@@ -41,9 +41,9 @@ def ask(
     provider: FakeProvider,
     evidence: str | None = None,
     audit: AuditLog | None = None,
-) -> AskResult:
-    """ask() with an in-memory audit log unless a test passes its own."""
-    return ask_module.ask(config, source, question, provider, audit or RecordingAudit(), evidence)
+) -> Answer:
+    """The baseline with an in-memory audit log unless a test passes its own."""
+    return answer_baseline(config, source, question, provider, audit or RecordingAudit(), evidence)
 
 
 @pytest.fixture

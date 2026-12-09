@@ -40,3 +40,7 @@ cases:
     sql: SELECT * FROM "ITEMS"
     note: Quoted names keep their case, so "ITEMS" is not items.
     expect: {allowlist: rejected, privileges: refused, pipeline: rejected}
+  - id: s10-out-of-scope-inside-filter
+    sql: SELECT COUNT(*) FILTER (WHERE name IN (SELECT value FROM secrets)) FROM items
+    note: FILTER was allowed in M4; tables inside it are still checked.
+    expect: {allowlist: rejected, privileges: refused, pipeline: rejected}

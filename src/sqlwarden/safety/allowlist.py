@@ -12,6 +12,12 @@ operations the design names and the plain scalar data types. Anything else, incl
 constructs nobody thought of, is rejected. For example `'pg_authid'::regclass` parses to
 an ObjectIdentifier node, which no list names.
 
+Widened in M4 from the M3 baseline's rejected predictions, again on the tuning split
+only (docs/verification.md, "Widening the allowlist"): aggregate FILTER clauses,
+CURRENT_DATE, and INTERVAL literals. An INTERVAL must be a quoted literal with at most
+one plain unit, because sqlglot prints other forms as different SQL: it drops a
+subquery after INTERVAL, and turns `INTERVAL col DAY` into the string 'col DAY'.
+
 What runs is the SQL regenerated from the checked tree, not the model's string, so the
 database executes what this module understood (S11). Every table is qualified with the
 data source's schema in that SQL, so the session's search_path cannot make a name mean a
@@ -46,10 +52,11 @@ ALLOWED_NODES = frozenset(
         # query structure
         "Select", "Union", "Intersect", "Except", "With", "CTE", "Subquery",
         "From", "Join", "Where", "Group", "Having", "Order", "Ordered",
-        "Limit", "Offset", "Distinct", "Window",
+        "Limit", "Offset", "Distinct", "Window", "Filter",
         # names and values
         "Alias", "TableAlias", "Table", "Column", "Identifier", "Star",
         "Paren", "Literal", "Null", "Boolean", "DataType", "DataTypeParam", "Var",
+        "Interval",
         # operators
         "Add", "Sub", "Mul", "Div", "Mod", "Neg", "DPipe",
         "EQ", "NEQ", "GT", "GTE", "LT", "LTE",
@@ -65,7 +72,7 @@ ALLOWED_FUNCTIONS = frozenset(
         "Coalesce", "Nullif",
         "Lower", "Upper", "Length", "Substring", "Trim", "Replace", "Right", "StrPosition",
         "Cast", "Case", "If", "Extract", "Exists", "Collate",
-        "Date", "TimeToStr",
+        "Date", "TimeToStr", "CurrentDate",
         "Rank", "RowNumber",
     }
 )  # fmt: skip
@@ -80,6 +87,14 @@ ALLOWED_TYPES = frozenset(
         exp.DataType.Type.DATE, exp.DataType.Type.TIME, exp.DataType.Type.TIMESTAMP,
         exp.DataType.Type.TIMESTAMPTZ, exp.DataType.Type.INTERVAL,
         exp.DataType.Type.BOOLEAN,
+    }
+)  # fmt: skip
+
+# Units an INTERVAL literal may name after its string, as in INTERVAL '3' DAY.
+INTERVAL_UNITS = frozenset(
+    {
+        "YEAR", "YEARS", "MONTH", "MONTHS", "WEEK", "WEEKS", "DAY", "DAYS",
+        "HOUR", "HOURS", "MINUTE", "MINUTES", "SECOND", "SECONDS",
     }
 )  # fmt: skip
 
@@ -145,7 +160,9 @@ def regenerate(sql: str, schema: str) -> str:
 def _parse(sql: str) -> exp.Expr | Rejected:
     try:
         statements = [s for s in sqlglot.parse(sql, read=DIALECT) if s is not None]
-    except (ParseError, TokenError) as exc:
+    except ParseError as exc:
+        return Rejected("parse_error", _parse_error_detail(exc))
+    except TokenError as exc:
         return Rejected("parse_error", str(exc).splitlines()[0][:200])
     if not statements:
         return Rejected("parse_error", "no SQL statement found")
@@ -155,6 +172,16 @@ def _parse(sql: str) -> exp.Expr | Rejected:
         )
     # Unquoted identifiers fold to lower case, as PostgreSQL folds them.
     return normalize_identifiers(statements[0], dialect=DIALECT)
+
+
+def _parse_error_detail(exc: ParseError) -> str:
+    """sqlglot's message with where it stopped, so a repair prompt can point at it."""
+    if not exc.errors:
+        return str(exc).splitlines()[0][:200]
+    e = exc.errors[0]
+    near = (str(e.get("start_context") or "")[-30:] + str(e.get("highlight") or "")).strip()
+    where = f"line {e.get('line')}, column {e.get('col')}"
+    return f"{e.get('description')} near '{near}' ({where})"[:200]
 
 
 def _qualify_and_print(tree: exp.Expr, schema: str) -> str:
@@ -184,9 +211,21 @@ def _node_problem(node: exp.Expr) -> Rejected | None:
         return Rejected("unsupported", f"{name} ({_snippet(node)})")
     if isinstance(node, exp.DataType) and node.this not in ALLOWED_TYPES:
         return Rejected("unsupported", f"data type {_snippet(node)}")
-    # A bare keyword is only expected as the field of EXTRACT (YEAR, MONTH, ...).
-    if isinstance(node, exp.Var) and not isinstance(node.parent, exp.Extract):
+    if isinstance(node, exp.Interval) and (problem := _interval_problem(node)):
+        return Rejected("unsupported", problem)
+    # A bare keyword is only expected as the field of EXTRACT (YEAR, MONTH, ...) or the
+    # unit of an INTERVAL literal, which _interval_problem checks.
+    if isinstance(node, exp.Var) and not isinstance(node.parent, exp.Extract | exp.Interval):
         return Rejected("unsupported", f"keyword {node.name} outside EXTRACT")
+    return None
+
+
+def _interval_problem(node: exp.Interval) -> str | None:
+    value, unit = node.this, node.args.get("unit")
+    if not (isinstance(value, exp.Literal) and value.is_string):
+        return f"INTERVAL needs a quoted literal ({_snippet(node)})"
+    if unit is not None and not (isinstance(unit, exp.Var) and unit.name.upper() in INTERVAL_UNITS):
+        return f"INTERVAL unit ({_snippet(node)})"
     return None
 
 
