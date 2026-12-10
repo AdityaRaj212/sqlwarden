@@ -5,8 +5,11 @@ came from and whether it is trusted, and the prompt shows that label above it:
 
 | Item      | Origin                                         | Trust     |
 |-----------|------------------------------------------------|-----------|
+| rules     | sqlwarden: facts about PostgreSQL (ADR 0021)   | trusted   |
+| examples  | sqlwarden: worked examples on another schema   | trusted   |
 | schema    | database catalog and the team's descriptions   | trusted   |
 | samples   | database contents                              | untrusted |
+| matches   | database contents matching the question (0019) | untrusted |
 | glossary  | the team's descriptions                        | trusted   |
 | hint      | the user                                       | untrusted |
 | question  | the user                                       | untrusted |
@@ -17,9 +20,14 @@ is data. What they do is keep the origin visible, in the prompt and in code, so 
 add retrieved documents behind this boundary with their own labels. Safety does not
 depend on them: whatever the model writes still passes every layer of run_query.
 
-Size budget: if the prompt would be longer than `budget_chars`, sample values are
-dropped first, then value notes, then descriptions, and what was dropped is reported.
-If it is still too long, ContextTooLarge is raised instead of sending a cut prompt.
+Size budget: if the prompt would be longer than `budget_chars`, the examples are
+dropped first, then sample values, matched values, value notes and descriptions, and
+what was dropped is reported. If it is still too long, ContextTooLarge is raised
+instead of sending a cut prompt.
+
+Rules and examples (ADR 0021) are general: no rule or example names anything of a real
+data source. The examples use a schema of the test fixtures whose table names are not
+BIRD tables, and a test runs them.
 """
 
 import hashlib
@@ -27,16 +35,31 @@ import json
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from sqlwarden.matching import Match, match_values
 from sqlwarden.schema_info import quote_name
 from sqlwarden.semantic import SemanticLayer, Table
 
-type Kind = Literal["schema", "tables", "samples", "glossary", "hint", "question", "feedback"]
+type Kind = Literal[
+    "rules",
+    "examples",
+    "schema",
+    "tables",
+    "samples",
+    "matches",
+    "glossary",
+    "hint",
+    "question",
+    "feedback",
+]
 type Trust = Literal["trusted", "untrusted"]
 
 HEADINGS: dict[Kind, tuple[str, str]] = {
+    "rules": ("PostgreSQL rules", "trusted: sqlwarden"),
+    "examples": ("Examples on a different database", "trusted: sqlwarden"),
     "schema": ("Schema", "trusted: database catalog and the team's descriptions"),
     "tables": ("Tables", "trusted: database catalog and the team's descriptions"),
     "samples": ("Example values", "untrusted: database contents"),
+    "matches": ("Stored values that match words of the question", "untrusted: database contents"),
     "glossary": ("Glossary", "trusted: the team's descriptions"),
     "hint": ("Hint", "untrusted: from the user"),
     "question": ("Question", "untrusted: from the user"),
@@ -60,8 +83,41 @@ LINK_OUTRO = (
     '["orders", "customers"], and nothing else.'
 )
 
+RULES = """\
+1. Use only the tables and columns listed.
+2. Write names with capitals, spaces or punctuation in double quotes, exactly as listed.
+   Write strings in single quotes.
+3. Dividing two integers drops the fraction: cast one side to REAL or NUMERIC first.
+4. Text comparison is case-sensitive: write values exactly as stored, as the stored values show.
+5. Return only the columns the question asks for, in the order it asks for them."""
+
+EXAMPLE_SCHEMA = """\
+CREATE TABLE buyers (id integer PRIMARY KEY, name text NOT NULL);
+CREATE TABLE purchases (id integer PRIMARY KEY,
+  buyer_id integer NOT NULL REFERENCES buyers(id), status text, note text);"""
+
+# NUMERIC, not REAL: the model copies the shape into ROUND(x, places), which PostgreSQL
+# has only for numeric (ADR 0022).
+EXAMPLES: tuple[tuple[str, str], ...] = (
+    (
+        "What percentage of purchases were shipped?",
+        "SELECT CAST(SUM(CASE WHEN status = 'shipped' THEN 1 ELSE 0 END) AS NUMERIC) * 100"
+        " / COUNT(*) FROM purchases",
+    ),
+    (
+        "How many buyers have a cancelled purchase?",
+        "SELECT COUNT(DISTINCT b.id) FROM buyers AS b JOIN purchases AS p"
+        " ON p.buyer_id = b.id WHERE p.status = 'cancelled'",
+    ),
+    (
+        "What is the name of the buyer with the most purchases?",
+        "SELECT b.name FROM buyers AS b JOIN purchases AS p ON p.buyer_id = b.id"
+        " GROUP BY b.id, b.name ORDER BY COUNT(*) DESC LIMIT 1",
+    ),
+)
+
 # What the budget may drop, in this order.
-EXTRAS = ("samples", "values", "descriptions")
+EXTRAS = ("examples", "samples", "matches", "values", "descriptions")
 
 
 class ContextTooLarge(Exception):
@@ -87,6 +143,7 @@ class Context:
     items: tuple[ContextItem, ...]
     tables: tuple[str, ...]
     dropped: tuple[str, ...] = ()
+    matches: tuple[Match, ...] = ()  # the matched values shown, if any
 
 
 def build_context(
@@ -98,15 +155,26 @@ def build_context(
     semantic: bool = True,
     feedback: Feedback | None = None,
     budget_chars: int | None = None,
+    rules: bool = False,
+    examples: bool = False,
+    values: bool = False,
 ) -> Context:
-    """Context for writing (or repairing) SQL over `tables`, within the budget."""
+    """Context for writing (or repairing) SQL over `tables`, within the budget.
+
+    `rules`, `examples` and `values` are the agent's settings of ADRs 0019 and 0021; the
+    matched values are part of the semantic layer, so `semantic=False` turns them off.
+    """
     chosen = [layer.tables[t] for t in tables]
+    found = match_values(layer, tables, question, evidence) if semantic and values else ()
+    extras = _Extras(rules, examples, found)
     dropped: list[str] = []
     while True:
-        context = _sql_context(layer, chosen, question, evidence, semantic, feedback, dropped)
+        context = _sql_context(
+            layer, chosen, question, evidence, semantic, feedback, dropped, extras
+        )
         if budget_chars is None or len(render(context)) <= budget_chars:
             return context
-        remaining = [e for e in EXTRAS if e not in dropped] if semantic else []
+        remaining = [e for e in EXTRAS if e not in dropped and _droppable(e, semantic, extras)]
         if not remaining:
             raise ContextTooLarge(
                 f"the schema of {len(tables)} tables is {len(render(context)):,} characters "
@@ -142,9 +210,35 @@ def render(context: Context) -> str:
 def template_sha256() -> str:
     """A hash of every fixed text of the prompts, recorded with evaluation runs."""
     fixed = json.dumps(
-        [HEADINGS, PREAMBLE, GENERATE_INTRO, GENERATE_OUTRO, REPAIR_OUTRO, LINK_INTRO, LINK_OUTRO]
+        [
+            HEADINGS,
+            PREAMBLE,
+            GENERATE_INTRO,
+            GENERATE_OUTRO,
+            REPAIR_OUTRO,
+            LINK_INTRO,
+            LINK_OUTRO,
+            RULES,
+            EXAMPLE_SCHEMA,
+            EXAMPLES,
+        ]
     )
     return hashlib.sha256(fixed.encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class _Extras:
+    rules: bool
+    examples: bool
+    matches: tuple[Match, ...]
+
+
+def _droppable(extra: str, semantic: bool, extras: _Extras) -> bool:
+    if extra == "examples":
+        return extras.examples
+    if extra == "matches":
+        return bool(extras.matches)
+    return semantic
 
 
 def _sql_context(
@@ -155,21 +249,30 @@ def _sql_context(
     semantic: bool,
     feedback: Feedback | None,
     dropped: list[str],
+    extras: _Extras,
 ) -> Context:
     if semantic and "descriptions" in dropped:
         tables = [_without_descriptions(t) for t in tables]
     show_values = semantic and "values" not in dropped
-    items = [
+    items = []
+    if extras.rules:
+        items.append(ContextItem("rules", "trusted", RULES))
+    if extras.examples and "examples" not in dropped:
+        items.append(ContextItem("examples", "trusted", _examples()))
+    items.append(
         ContextItem(
             "schema",
             "trusted",
             "\n\n".join(_table_sql(t, semantic, show_values) for t in tables),
         )
-    ]
+    )
     if semantic and "samples" not in dropped:
         samples = _samples(tables)
         if samples:
             items.append(ContextItem("samples", "untrusted", samples))
+    shown = extras.matches if "matches" not in dropped else ()
+    if shown:
+        items.append(ContextItem("matches", "untrusted", _matches(shown)))
     if semantic and layer.glossary:
         glossary = "\n".join(f"{g.term}: {_one_line(g.meaning)}" for g in layer.glossary)
         items.append(ContextItem("glossary", "trusted", glossary))
@@ -178,7 +281,25 @@ def _sql_context(
         text = f"SQL:\n```sql\n{feedback.sql}\n```\nProblem: {feedback.problem}"
         items.append(ContextItem("feedback", "untrusted", text))
     purpose: Literal["generate", "repair"] = "repair" if feedback else "generate"
-    return Context(purpose, tuple(items), tuple(t.name for t in tables), tuple(dropped))
+    return Context(purpose, tuple(items), tuple(t.name for t in tables), tuple(dropped), shown)
+
+
+def _examples() -> str:
+    worked = "\n\n".join(f"Question: {q}\n```sql\n{sql}\n```" for q, sql in EXAMPLES)
+    return f"Schema:\n{EXAMPLE_SCHEMA}\n\n{worked}"
+
+
+def _matches(matches: tuple[Match, ...]) -> str:
+    by_column: dict[tuple[str, str], list[str]] = {}
+    for m in matches:
+        by_column.setdefault((m.table, m.column), []).append(_literal(m.value))
+    return "\n".join(
+        f"{quote_name(t)}.{quote_name(c)}: {', '.join(v)}" for (t, c), v in by_column.items()
+    )
+
+
+def _literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
 
 
 def _user_items(question: str, evidence: str | None) -> list[ContextItem]:
@@ -226,7 +347,7 @@ def _samples(tables: list[Table]) -> str:
     for table in tables:
         for col in table.columns:
             if col.samples:
-                values = ", ".join("'" + v.replace("'", "''") + "'" for v in col.samples)
+                values = ", ".join(_literal(v) for v in col.samples)
                 lines.append(f"{quote_name(table.name)}.{quote_name(col.name)}: {values}")
     return "\n".join(lines)
 

@@ -327,3 +327,45 @@ What the runs do show:
 
 A failure category can mislead across runs: "wrong tables" went from 19 to 34, but it's only given to queries that ran, and the agent ran more queries. Compare categories only on the same denominator.
 
+
+## M4b: Measured accuracy work
+
+### A rerun at temperature 0 tells you nothing
+
+I thought "repeat the run" was how you measure noise. But at temperature 0 with a fixed seed, the M4 baseline wrote exactly the same SQL as M3 for all 150 questions. The noise that's left is *which questions happen to be in the set*. So I compare two runs question by question: only the questions where they disagree carry information. If the agent wins 3 and the baseline wins 6, the McNemar test asks how often a fair coin would split 9 flips at least that unevenly: about half the time (p = 0.508). So "the agent is worse" was never shown. I wrote the rule down *before* the new runs: "measured" means p < 0.05, otherwise "no measurable difference", and ties go to the simpler setup.
+
+### The bootstrap interval
+
+The bootstrap resamples the 150 questions with replacement, 10,000 times, and recomputes the accuracy difference each time. The middle 95% of those differences is the interval. It shows how big the effect could plausibly be, not just whether it exists. With 150 questions, an interval like −2 to +6 points is normal. A small split can't show small effects. That's a limit of the data, not of the method.
+
+### Matching the words of the question to the values in the table
+
+The model often wrote the right SQL with the wrong value: `'+%'` instead of `'%+'`, or a value that isn't stored that way. `init` now builds a value index: every distinct value of short text columns, at most 1,000 values of at most 60 characters, so names and free text are left out. At question time, plain Python looks the question's words up in it, exactly first, then by close spelling. The matches go into the prompt as untrusted data. There's no database query at question time, and the same data policy as sample values applies: excluded columns, keys and `public_only` sources are never indexed. Numbers only match exactly, because `1989` and `189` are close spellings of different values. And spelling isn't meaning: "female" won't find `'F'` unless the hint quotes it.
+
+### Rules and examples, without fitting the test
+
+Five rules that are facts about PostgreSQL or about the answer's form (cast before dividing, double quotes for odd names, case-sensitive text, only the columns asked for), and three worked examples on a small made-up schema. The danger is writing a rule for every failure you see. That makes the tuning score go up without making the agent better. So: no rule about a single question, and no example that names anything from BIRD. A test runs every example on the fixture database and checks its table names against BIRD's.
+
+### When two promises in one ADR collide
+
+ADR 0020 said "use the fixture tables `customers` and `orders`" and also "name nothing from BIRD". BIRD has a `customers` table. I couldn't keep both, and accepted ADRs aren't edited. So ADR 0021 supersedes 0020: new table names (`buyers`, `purchases`), and a check that a test can actually make. Writing the conflict down beats quietly picking one.
+
+### Measure the machine before changing the context
+
+A 16,384-token context costs about 0.5 GB more than 8,192 (5.5 against 5.0 GB), stays fully on the GPU, and makes every BIRD schema fit. I measured it cold, unloading the model before each prompt. Otherwise Ollama reuses the cached start of the previous prompt and the speed looks better than it is. I also lowered the characters-per-token estimate to 2.5, below the lowest I measured (2.67). The budget is a promise that the reply will have room, and the promise has to hold for the densest prompt, not the average one.
+
+### What M4b measured
+
+The agent now ties the baseline, 12 against 12 out of 150, after trailing 9 to 12 in M4. That looks like progress, but the paired test says otherwise: the M4 agent against the M4b agent is p = 0.581, and every ablation is "no measurable difference" too. The two runs that tie also get different questions right, 8 each. So the honest summary is "nothing I added is shown to help on 150 questions with a 7B model". That's a result, not a failure of the write-up. I fixed the rule before the runs, so I can't move it now that I've seen them.
+
+### An example can teach a mistake
+
+The percentage example casts to `REAL`. When a question asks for a rounded percentage, the model copies the pattern into `ROUND(… AS REAL …, 2)`. PostgreSQL has `ROUND(value, places)` only for `numeric`, so 11 questions failed with "function does not exist". Repair didn't help: the model sent the same SQL again each time. Examples are strong. The model copies their shape, including the parts that only work in a context the example never shows. This is a general fact about PostgreSQL, not about one question. Fixing it would mean a new ADR and new runs.
+
+### Reruns are identical, so the baseline is a fixed point
+
+With the context doubled, the baseline's 150 replies were the same, word for word. At temperature 0, a rerun is not a second sample. Changing the prompt is the only thing that changes the answer, which is why every change has to be compared question by question.
+
+### Fixing the example, and letting the rule decide
+
+Changing `REAL` to `NUMERIC` in the example cut the "function does not exist" errors from 13 to 4. But the score stayed at 12: the questions that now ran mostly gave wrong rows, and one gained answer was offset by one lost elsewhere. Fixing a bug isn't the same as gaining accuracy. Then I applied the rule I'd written before the runs. Values, rules and examples each tied the agent without them, so all three are now off by default and available behind a setting. Without rules the agent even scored 14 against 12, and I still can't call that a win: 4 against 2 disagreeing questions is p = 0.688. The rule cuts both ways, which is the point of fixing it in advance.

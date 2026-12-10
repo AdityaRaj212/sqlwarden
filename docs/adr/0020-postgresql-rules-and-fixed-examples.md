@@ -1,6 +1,6 @@
 # 0020. PostgreSQL rules and fixed examples in the agent's prompt
 
-- Status: Proposed
+- Status: Superseded by [0021](0021-example-schema-without-bird-names.md)
 - Date: 2026-12-09
 
 ## Context

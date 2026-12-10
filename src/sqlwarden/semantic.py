@@ -7,6 +7,9 @@ Two YAML files per data source, in the configuration's `semantic_dir`:
 - `<source>.overrides.yaml`, hand-edited: descriptions, what values mean, relationships
   the catalog does not declare, and a glossary. `init` writes a commented starter once
   and never touches it again.
+- `<source>.values.json`, written by `init` when sample values are allowed: the value
+  index of ADR 0019, every distinct value of the short text columns that may be sampled.
+  sqlwarden.matching looks up question words in it. Regenerating replaces it.
 
 Loading checks both files against the configuration, and `check_catalog` checks them
 against the database. Any mismatch raises SemanticError and the source is not used
@@ -14,12 +17,14 @@ until the files are fixed or regenerated: a stale file would describe columns th
 not there, or hide ones that are.
 
 Trust (design 1): the generated structure comes from the catalog and overrides are
-written by the installing team, so both are trusted. Sample values are database
-contents, so they are untrusted and are labelled as data in prompts (sqlwarden.context).
+written by the installing team, so both are trusted. Sample values and indexed values
+are database contents, so they are untrusted and are labelled as data in prompts
+(sqlwarden.context).
 """
 
 import hashlib
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +102,21 @@ class GeneratedFile(_Strict):
     tables: tuple[GeneratedTable, ...]
 
 
+class IndexedColumn(_Strict):
+    table: str
+    column: str
+    values: tuple[str, ...] = ()
+    skipped: str | None = None  # why the column is not indexed
+
+
+class ValuesFile(_Strict):
+    source: str
+    db_schema: str = Field(alias="schema")
+    max_values: int
+    max_chars: int
+    columns: tuple[IndexedColumn, ...] = ()
+
+
 class OverrideColumn(_Strict):
     name: str
     description: str | None = None
@@ -149,6 +169,7 @@ class SemanticLayer:
     tables: dict[str, Table]  # in the configuration's order
     glossary: tuple[GlossaryEntry, ...]
     overrides_used: bool
+    values: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)  # ADR 0019
 
 
 def generated_path(directory: Path, source: str) -> Path:
@@ -157,6 +178,14 @@ def generated_path(directory: Path, source: str) -> Path:
 
 def overrides_path(directory: Path, source: str) -> Path:
     return directory / f"{source}.overrides.yaml"
+
+
+def values_path(directory: Path, source: str) -> Path:
+    return directory / f"{source}.values.json"
+
+
+def is_text(column_type: str) -> bool:
+    return column_type == "text" or column_type.startswith(("character", "varchar"))
 
 
 def generate(conn: psycopg.Connection, source: DataSourceConfig, samples: bool) -> GeneratedFile:
@@ -210,6 +239,51 @@ def generate(conn: psycopg.Connection, source: DataSourceConfig, samples: bool) 
     )
 
 
+def build_values(
+    conn: psycopg.Connection, source: DataSourceConfig, file: GeneratedFile
+) -> ValuesFile:
+    """The value index (ADR 0019): text columns that were sampled, so never an excluded
+    column, a key or a source whose samples are off."""
+    if not file.samples:
+        raise ValueError("the value index is built only when sample values are allowed")
+    keys = {(t.name, c) for t in file.tables for c in t.primary_key}
+    for t in file.tables:
+        for k in t.foreign_keys:
+            keys |= {(t.name, c) for c in k.columns}
+            keys |= {(k.references.table, c) for c in k.references.columns}
+    columns = []
+    for table in file.tables:
+        for col in table.columns:
+            if not is_text(col.type) or (table.name, col.name) in keys:
+                continue
+            found = catalog.distinct_values(
+                conn, source.db_schema, table.name, col.name, source.limits
+            )
+            if isinstance(found, str):
+                columns.append(IndexedColumn(table=table.name, column=col.name, skipped=found))
+            else:
+                columns.append(IndexedColumn(table=table.name, column=col.name, values=found))
+    return ValuesFile(
+        source=source.name,
+        db_schema=source.db_schema,
+        max_values=catalog.INDEX_VALUES,
+        max_chars=catalog.INDEX_CHARS,
+        columns=tuple(columns),
+    )
+
+
+def write_values(directory: Path, file: ValuesFile | None, source: str) -> Path | None:
+    """Write the value index, or remove an old one when there is none (samples off)."""
+    path = values_path(directory, source)
+    if file is None:
+        path.unlink(missing_ok=True)
+        return None
+    directory.mkdir(parents=True, exist_ok=True)
+    data = file.model_dump(by_alias=True, mode="json")
+    path.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n")
+    return path
+
+
 def write_generated(directory: Path, file: GeneratedFile) -> Path:
     """Write the generated file; write the overrides starter only if there is none."""
     directory.mkdir(parents=True, exist_ok=True)
@@ -225,9 +299,14 @@ def write_generated(directory: Path, file: GeneratedFile) -> Path:
 
 
 def files_sha256(directory: Path, source: str) -> str:
-    """One hash over both files, so a run records exactly which descriptions it used."""
+    """One hash over the files, so a run records exactly which descriptions it used."""
     digest = hashlib.sha256()
-    for path in (generated_path(directory, source), overrides_path(directory, source)):
+    paths = (
+        generated_path(directory, source),
+        overrides_path(directory, source),
+        values_path(directory, source),
+    )
+    for path in paths:
         digest.update(path.name.encode() + b"\0")
         digest.update(path.read_bytes() if path.exists() else b"(none)")
         digest.update(b"\0")
@@ -269,13 +348,41 @@ def load_layer(directory: Path, source: DataSourceConfig, samples_allowed: bool)
             primary_key=gen.primary_key,
             foreign_keys=gen.foreign_keys + over.foreign_keys,
         )
+    values: dict[str, dict[str, tuple[str, ...]]] = {}
+    if generated.samples and samples_allowed:
+        values = _read_values(directory, source, tables)
     return SemanticLayer(
         source=source.name,
         db_schema=source.db_schema,
         tables=merged,
         glossary=overrides.glossary if overrides else (),
         overrides_used=overrides is not None and bool(overrides.tables or overrides.glossary),
+        values=values,
     )
+
+
+def _read_values(
+    directory: Path, source: DataSourceConfig, tables: dict[str, GeneratedTable]
+) -> dict[str, dict[str, tuple[str, ...]]]:
+    path = values_path(directory, source.name)
+    if not path.exists():
+        raise SemanticError(f"{path} does not exist; run sqlwarden init again")
+    try:
+        file = ValuesFile.model_validate(json.loads(path.read_text()))
+    except (ValueError, ValidationError) as exc:
+        raise SemanticError(f"{path}: {exc}") from exc
+    if file.source != source.name or file.db_schema != source.db_schema:
+        raise SemanticError(f"{path} describes another source or schema; run sqlwarden init")
+    values: dict[str, dict[str, tuple[str, ...]]] = {}
+    for col in file.columns:
+        known = tables.get(col.table)
+        if known is None or all(c.name != col.column for c in known.columns):
+            raise SemanticError(f"{path}: {col.table}.{col.column} is not in the generated file")
+        if source.excluded(col.table, col.column):
+            raise SemanticError(f"{path} has values of excluded column {col.table}.{col.column}")
+        if col.values:
+            values.setdefault(col.table, {})[col.column] = col.values
+    return values
 
 
 def check_catalog(conn: psycopg.Connection, layer: SemanticLayer) -> None:

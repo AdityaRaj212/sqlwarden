@@ -70,10 +70,11 @@ from sqlwarden.schema_info import quote_name
 from sqlwarden.semantic import SemanticLayer
 from sqlwarden.tool import open_query_tool
 
-# Characters per prompt token, for the size budget. The 150 prompts of the M3 baseline
-# measured 3.06 to 4.30 (docs/verification.md, M4); 3 stays below the lowest. Each M4
-# run records prompt characters and tokens, so the summary shows whether it still holds.
-CHARS_PER_TOKEN = 3.0
+# Characters per prompt token, for the size budget. The M3 baseline's prompts measured
+# 3.06 to 4.30, but the M4 agent's went down to 2.67: descriptions and sample values
+# tokenise more densely (docs/verification.md, M4). 2.5 stays below the lowest measured.
+# Each run records prompt characters and tokens, so its summary shows whether it holds.
+CHARS_PER_TOKEN = 2.5
 
 STOP_AT_ONCE = frozenset({"write", "multiple_statements", "not_a_query"})
 REPAIRED_FAILURES = frozenset({"database_error", "cost_limit", "timeout"})
@@ -129,6 +130,7 @@ def answer(
 
     attempts: list[Attempt] = []
     dropped: list[str] = []
+    matched: list[str] = []
     feedback: Feedback | None = None
     widened_at: int | None = None
     stop: StopReason | None = None
@@ -139,11 +141,14 @@ def answer(
                 context = build_context(
                     layer, tables, question, evidence,
                     semantic=settings.semantic, feedback=feedback, budget_chars=budget,
+                    rules=settings.rules, examples=settings.examples, values=settings.values,
                 )  # fmt: skip
             except ContextTooLarge as exc:
                 stop, stop_detail = "context_too_large", str(exc)
                 break
             dropped += [d for d in context.dropped if d not in dropped]
+            shown = [f"{m.table}.{m.column}: {m.value}" for m in context.matches]
+            matched += [m for m in shown if m not in matched]
             purpose: Purpose = "generate" if feedback is None else "repair"
             completion, call, step_id = call_model(
                 config, provider, render(context), purpose, audit, request_id
@@ -177,6 +182,7 @@ def answer(
         linking=linking,
         widened_at=widened_at,
         context_dropped=tuple(dropped),
+        matched_values=tuple(matched),
         stop_reason=stop,
         stop_detail=stop_detail,
     )

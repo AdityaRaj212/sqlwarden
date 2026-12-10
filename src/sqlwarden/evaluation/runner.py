@@ -85,6 +85,7 @@ class QuestionRecord:
     link_fallback: str | None = None
     widened_at: int | None = None
     context_dropped: list[str] | None = None
+    matched_values: list[str] | None = None
     sql_from_model: str | None = None
     sql_executed: str | None = None
     rejection_reason: str | None = None
@@ -243,6 +244,7 @@ def _answer_fields(answer: Answer) -> dict[str, Any]:
         "stop_reason": answer.stop_reason,
         "widened_at": answer.widened_at,
         "context_dropped": list(answer.context_dropped),
+        "matched_values": list(answer.matched_values),
         "calls": [asdict(c) for c in answer.calls],
         "attempts": [_attempt_fields(a) for a in answer.attempts],
     }

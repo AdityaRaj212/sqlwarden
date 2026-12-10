@@ -41,6 +41,7 @@ def summarize(records: Iterable[Mapping[str, Any]], question_ids: Sequence[int])
             r["question_id"] for r in finished if r.get("model_output_truncated")
         ],
         "failure_categories": dict(Counter(category(r) for r in finished).most_common()),
+        "wrong_rows_shape": _wrong_rows_shape(finished),
         "attempts_used": _counts(r.get("attempts_used") for r in finished),
         "correct_after_repair": sum(
             bool(r["correct"]) and (r.get("attempts_used") or 0) > 1 for r in finished
@@ -58,6 +59,17 @@ def summarize(records: Iterable[Mapping[str, Any]], question_ids: Sequence[int])
             for c in r.get("calls") or ()
             if c.get("input_tokens")
         ),
+    }
+
+
+def _wrong_rows_shape(records: list[Mapping[str, Any]]) -> dict[str, int]:
+    """Wrong-row answers with gold's number of rows (often a wrong value or formula) and
+    with none (often a filter value that is not stored that way)."""
+    wrong = [r for r in records if r["outcome"] == "wrong_rows"]
+    return {
+        "questions": len(wrong),
+        "same_row_count_as_gold": sum(r.get("predicted_rows") == r.get("gold_rows") for r in wrong),
+        "zero_rows": sum(r.get("predicted_rows") == 0 for r in wrong),
     }
 
 

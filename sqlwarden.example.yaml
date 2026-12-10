@@ -13,7 +13,8 @@ models:
     base_url: http://127.0.0.1:11434
     model: qwen2.5-coder:7b         # pinned in M0 (docs/verification.md)
     data_use: local
-    context_tokens: 8192            # sent on every call; longer prompts fail loudly
+    context_tokens: 16384           # sent on every call; longer prompts fail loudly. About
+                                    # 5.5 GB for this model (docs/verification.md, M4b)
     max_output_tokens: 1024
     temperature: 0
     seed: 0
@@ -59,6 +60,10 @@ agent:
   semantic: true                    # descriptions, keys and sample values in the prompt
   linking: true                     # the model picks tables first
   max_attempts: 3                   # the first attempt and up to two repairs
+  # Off by default: no measurable difference on the M4b tuning runs (ADR 0018's rule).
+  values: false                     # stored values that match the question's words (ADR 0019)
+  rules: false                      # five PostgreSQL rules (ADR 0021)
+  examples: false                   # three worked examples on a made-up schema (ADR 0022)
 
 # Nothing runs unless the audit log can be written (ADR 0009). This is the default:
 audit:

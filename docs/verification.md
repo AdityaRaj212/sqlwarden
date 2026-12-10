@@ -604,3 +604,273 @@ for valid PostgreSQL now run, and all four fail in the database: 57 divides by z
 column. Question 57 is correct in the agent and no-repair runs, with a `CASE`
 expression rather than `FILTER`, so the widening itself has not yet turned an answer
 correct.
+
+## M4b: measured accuracy work
+
+Measured on 2026-12-09 on the same machine and model as M4. Everything here is on the
+tuning split; no held-out question was run. ADRs 0018, 0019 and 0021 (which supersedes
+0020; approved on 2026-12-09, after the runs had started with it).
+
+### The M4 results, compared question by question
+
+`scripts/compare_runs.py` (ADR 0018) on the M4 runs, with no new runs. A difference is
+"measured" only when the exact McNemar p-value is below 0.05.
+
+| First run | Second run | Correct | Only first | Only second | 95% interval (first − second) | p | Verdict |
+|---|---|---|---|---|---|---|---|
+| Baseline | Agent | 12 / 9 | 6 | 3 | −0.020 to +0.060 | 0.508 | no measurable difference |
+| Agent | No semantic layer | 9 / 12 | 4 | 7 | −0.060 to +0.020 | 0.549 | no measurable difference |
+| Agent | No linking | 9 / 8 | 4 | 3 | −0.027 to +0.040 | 1 | no measurable difference |
+| Agent | No repair | 9 / 8 | 1 | 0 | 0.000 to +0.020 | 1 | no measurable difference |
+| Baseline | No semantic layer | 12 / 12 | 4 | 4 | −0.033 to +0.040 | 1 | no measurable difference |
+
+So M4's "the agent scored below the baseline" is not supported: with 9 disagreeing
+questions, a 6–3 split is what chance gives about half the time. The intervals use
+10,000 paired bootstrap resamples with seed 0.
+
+### Context window and the size budget
+
+`scripts/context_probe.py`, output `runs/m4b/context_probe.json` (not committed). Each
+prompt was sent cold: the model was unloaded first, so no cached prefix sped up the
+prompt reading. The prompts are the agent's generate prompts with every table of each
+BIRD database (as built before the rules and examples were added), plus two prompts cut
+to the size budget at 2.5 and 3.0 characters per token.
+
+| | 8,192-token context | 16,384-token context |
+|---|---|---|
+| Loaded size | 4.99 GB | 5.47 to 5.64 GB |
+| Share on the GPU | 100% for every prompt | 100% for every prompt |
+| Whole schemas that fit with a full 2,048-token reply | 9 of 11 (not european_football_2, 6,869 tokens; not card_games, 6,364) | 11 of 11 |
+| Prompts refused | none | none |
+| Prompt reading, tokens/s | 93.9 to 153.5 | 82.2 to 128.4 |
+| Output, tokens/s | 12.3 to 21.0 | 10.5 to 19.5 |
+| Largest prompt sent | 18,432 characters, 5,742 tokens | 43,008 characters, 14,060 tokens |
+
+- The machine's swap in use moved between 4.2 and 10.0 GB during the probe, with other
+  applications open, and did not follow the context size. The model stayed entirely on
+  the GPU throughout.
+- Whole-schema prompts measured 2.70 to 4.33 characters per token. The M4 agent's
+  prompts went down to 2.67 (M4 results above).
+
+Decisions, in `scripts/evaluate.py` and `sqlwarden.example.yaml`:
+
+- The evaluation profile's context is now **16,384 tokens** (was 8,192). This changes the
+  baseline's run identity as well, so the baseline is rerun.
+- `CHARS_PER_TOKEN` is now **2.5** (was 3.0), below the lowest ratio measured. At 16,384
+  tokens the budget is (16,384 − 2,048) × 2.5 = 35,840 characters. The largest BIRD
+  prompt with rules and examples is 22,462 characters (below), so nothing is dropped. A
+  prompt at the full budget and the lowest measured ratio would be about 13,400 tokens,
+  which leaves the full 2,048 for the reply.
+- The library's default context stays 8,192 (`ModelConfig`), a safer default for smaller
+  machines; the example configuration uses 16,384.
+
+### Value index for BIRD
+
+`scripts/bird_semantic.py`, output `runs/m4b/bird_semantic.json`. Text columns that may be
+sampled (not keys, not excluded), at most 1,000 distinct values of at most 60
+characters each.
+
+| Database | Columns | Indexed | Values | Skipped | Whole schema with rules and examples (characters) |
+|---|---|---|---|---|---|
+| california_schools | 89 | 36 | 2,657 | 23 | 19,531 |
+| card_games | 115 | 38 | 5,586 | 36 | 20,381 |
+| codebase_community | 71 | 3 | 1,138 | 15 | 10,715 |
+| debit_card_specializing | 21 | 7 | 1,161 | 0 | 3,353 |
+| european_football_2 | 199 | 22 | 850 | 11 | 22,462 |
+| financial | 55 | 17 | 329 | 0 | 7,819 |
+| formula_1 | 94 | 20 | 3,330 | 13 | 13,117 |
+| student_club | 48 | 24 | 591 | 4 | 9,453 |
+| superhero | 31 | 9 | 1,527 | 0 | 7,463 |
+| thrombosis_prediction | 64 | 20 | 1,527 | 0 | 9,063 |
+| toxicology | 11 | 3 | 23 | 0 | 3,384 |
+
+Of the 102 skipped columns, 92 have more than 1,000 distinct values and 10 have a value
+longer than 60 characters. None timed out. With a 35,840-character budget, no database
+drops anything.
+
+### Changes made while building, before any M4b run
+
+- **The examples' schema (ADR 0021).** ADR 0020 put the examples on the fixture tables
+  `customers` and `orders`, and also said no example may name a BIRD table. BIRD's
+  `debit_card_specializing` has a `customers` table. The examples moved to two new
+  fixture tables, `buyers` and `purchases`, and the check became one a test can make:
+  no example table is a BIRD table, and no BIRD database is named. The owner approved
+  ADR 0021 while the runs were in progress.
+- **Numbers are matched exactly.** Trying the matcher on the tuning questions showed close
+  spelling matching numbers, such as `1989` with a stored `189`. A one-digit difference
+  is a different value, not a typo, so numbers are now matched exactly or not at all.
+  This is a general rule about numbers, not about those questions.
+- A three-question smoke run of the agent (questions 3, 57 and 432) checked that the
+  whole path works with the real model. Nothing was changed because of its answers.
+
+### Results on the tuning split
+
+Five runs of `scripts/evaluate.py` on the 150 tuning questions, on 2026-12-09, with a
+16,384-token context. All five have the same code hash (`18903acd…`, checked against the
+working tree after the runs), configuration, semantic files and value index, and each
+ran in one session. The agent runs share one prompt template hash (`c10d9a93…`), and
+the baseline's is `c368ecfe…`, the same as in M3 and M4. Output in `runs/m4b/<run-id>/`
+(not committed). From each `summary.json`:
+
+| Run | Correct | Database error | Rejected | Wrong rows | Wrong columns | Other |
+|---|---|---|---|---|---|---|
+| `baseline-tuning` | **12 (8.0%)** | 56 | 7 | 70 | 5 | — |
+| `agent-tuning` | **12 (8.0%)** | 34 | 4 | 96 | 4 | — |
+| `agent-no-values-tuning` | **11 (7.3%)** | 38 | 4 | 91 | 5 | 1 cost limit |
+| `agent-no-rules-tuning` | **10 (6.7%)** | 35 | 2 | 97 | 5 | 1 cost limit |
+| `agent-no-examples-tuning` | **8 (5.3%)** | 21 | 1 | 113 | 7 | — |
+
+Questions answered correctly, by ID, read from each `records.jsonl`:
+
+| Run | Correct questions |
+|---|---|
+| Baseline (M3, M4 and M4b) | 49, 63, 98, 103, 183, 248, 255, 333, 388, 432, 484, 496 |
+| Agent | 49, 116, 183, 200, 240, 248, 333, 360, 369, 452, 469, 472 |
+| No values | 49, 116, 183, 200, 255, 333, 369, 452, 469, 472, 484 |
+| No rules | 49, 169, 183, 200, 240, 255, 333, 369, 469, 484 |
+| No examples | 49, 183, 200, 240, 255, 333, 360, 484 |
+
+`scripts/compare_runs.py` on these runs (outputs `runs/m4b/compare-*.txt`). "M4 agent" is
+`runs/m4/agent-tuning`, with 8,192 tokens and no values, rules or examples.
+
+| First run | Second run | Correct | Only first | Only second | 95% interval (first − second) | p | Verdict |
+|---|---|---|---|---|---|---|---|
+| Baseline | Agent | 12 / 12 | 8 | 8 | −0.053 to +0.053 | 1 | no measurable difference |
+| M4 agent | Agent | 9 / 12 | 5 | 8 | −0.067 to +0.027 | 0.581 | no measurable difference |
+| M4 baseline | Baseline | 12 / 12 | 0 | 0 | 0.000 to 0.000 | 1 | no measurable difference |
+| Agent | No values | 12 / 11 | 3 | 2 | −0.020 to +0.033 | 1 | no measurable difference |
+| Agent | No rules | 12 / 10 | 5 | 3 | −0.020 to +0.053 | 0.727 | no measurable difference |
+| Agent | No examples | 12 / 8 | 6 | 2 | −0.007 to +0.067 | 0.289 | no measurable difference |
+
+Model use, from the summaries (per question; tokens are Ollama's counts summed over the
+question's calls):
+
+| Run | Model calls | Input tokens, median / 90th percentile | Model time, median / 90th percentile | Model time, total |
+|---|---|---|---|---|
+| Baseline | 150 | 559.5 / 846 | 8.3 s / 14.0 s | 1,629 s |
+| Agent | 391 | 3,229 / 11,165 | 20.8 s / 57.5 s | 4,384 s |
+| No values | 398 | 3,400 / 11,058 | 18.4 s / 40.1 s | 3,477 s |
+| No rules | 388 | 2,871 / 10,957 | 20.6 s / 57.6 s | 4,386 s |
+| No examples | 372 | 2,937 / 10,402 | 20.1 s / 53.3 s | 4,327 s |
+
+**No change in M4b is measured.** By the rule of ADR 0018, every comparison above is "no
+measurable difference". The agent now ties the baseline (12 and 12) instead of trailing
+it, but the two get different questions right: 8 only the baseline, 8 only the agent.
+Removing values, rules or examples each costs one to four questions, and none of those
+differences is beyond chance on 150 questions.
+
+**The runs are reproducible.** The M4b baseline's 150 replies and executed SQL are
+identical to the M4 baseline's, although the context doubled. At temperature 0 with a
+fixed seed, a rerun of the same prompt gives the same answer, so the remaining noise is
+which questions are in the set, which is what the paired comparison accounts for.
+
+What the runs show, by item:
+
+- **Nothing was dropped.** `context_dropped` is empty in every agent run (M4: samples
+  dropped for 12 questions). No reply in the agent run reached the output limit; one did
+  in the no-rules run (question 462).
+- **The examples bring in a PostgreSQL error.** The failure category
+  `database:undefined_function` is 13 with examples and 5 without (1 in the M4 agent).
+  Reading the agent run's records, questions 70, 147, 151, 215, 312, 315, 337, 341, 411,
+  445 and 477 fail with `function round(double precision, integer) does not exist`. Their
+  questions ask for a rounded result, and the model writes
+  `ROUND(CAST(… AS REAL) * 100 / COUNT(*), 2)`: the percentage example's pattern, inside a
+  `ROUND` with decimal places, which PostgreSQL accepts only for `numeric`. Repair did not
+  fix one of them: each stopped as `repeated`, with the same SQL again. Without examples,
+  nine of these eleven run and give wrong rows; none is correct in either run.
+- **Value matching finds the stored spelling, rarely enough.** 111 of 150 questions had
+  at least one match (read from the records). Question 240 is correct with values and a database error without
+  them: the stored surname is `di Resta`, and without the matches the model writes
+  `Di Resta`. Question 3, where the matcher finds `Unified School District`, is still
+  wrong: the gold SQL counts district codes (`doc = '54'`) and returns their ratio, and
+  the model returns two counts.
+- **Repair** turned three questions correct (M4: one). The loop stopped as `repeated` 33
+  times (M4: 19) and at the attempt limit 5 times.
+- **Linking** is unchanged: the gold tables were in the linked set for 129 of 150
+  questions in every agent run, as in M4.
+- **Cost.** The agent takes about 2.7 times the baseline's model time in total, and its
+  median prompt is about 5.8 times the baseline's.
+
+These are tuning-split results, used for choosing a configuration (ADR 0018). On
+2026-12-10 the owner decided to fix the example first and then apply ADR 0018's rule to
+the defaults.
+
+### The percentage example fixed (ADR 0022)
+
+The first example now casts to `NUMERIC`. Two tests guard it: no example casts to a
+floating-point type, and the example still runs on the fixture database inside
+`ROUND(…, 2)`. The template hash changes, so the agent and its three ablations are rerun
+as `runs/m4b/agent-0022-*`. The baseline's prompt is unchanged, and its run above is
+reused. `scripts/evaluate.py` now writes out every setting of the evaluated agent, so
+a later change of the library's defaults doesn't change what a run measures. The value
+index table above was measured with ADR 0021's examples; the fixed example is three
+characters longer.
+
+Four runs on 2026-12-10, each in one session, all with the code hash `08534e3c…`
+(checked against the working tree after the runs, before the defaults below were
+changed) and the template hash `02865f1a…`. From each `summary.json`:
+
+| Run | Correct | Database error | Rejected | Wrong rows | Wrong columns | Other |
+|---|---|---|---|---|---|---|
+| `agent-0022-tuning` | **12 (8.0%)** | 28 | 4 | 100 | 6 | — |
+| `agent-0022-no-values-tuning` | **12 (8.0%)** | 27 | 5 | 100 | 5 | 1 cost limit |
+| `agent-0022-no-rules-tuning` | **14 (9.3%)** | 24 | 2 | 103 | 5 | 2 cost limit |
+| `agent-0022-no-examples-tuning` | **8 (5.3%)** | 21 | 1 | 113 | 7 | — |
+
+Questions answered correctly, by ID, read from each `records.jsonl`:
+
+| Run | Correct questions |
+|---|---|
+| Agent | 49, 116, 183, 200, 240, 248, 333, 337, 360, 369, 469, 472 |
+| No values | 49, 116, 183, 200, 255, 333, 337, 369, 452, 469, 472, 484 |
+| No rules | 49, 116, 169, 183, 200, 240, 255, 333, 337, 369, 411, 469, 472, 484 |
+| No examples | 49, 183, 200, 240, 255, 333, 360, 484 |
+
+`scripts/compare_runs.py` (outputs `runs/m4b/compare-*0022*.txt`):
+
+| First run | Second run | Correct | Only first | Only second | 95% interval (first − second) | p | Verdict |
+|---|---|---|---|---|---|---|---|
+| Baseline | Agent | 12 / 12 | 8 | 8 | −0.053 to +0.053 | 1 | no measurable difference |
+| Agent with ADR 0021's examples | Agent | 12 / 12 | 1 | 1 | −0.020 to +0.020 | 1 | no measurable difference |
+| Agent | No values | 12 / 12 | 3 | 3 | −0.033 to +0.033 | 1 | no measurable difference |
+| Agent | No rules | 12 / 14 | 2 | 4 | −0.047 to +0.020 | 0.688 | no measurable difference |
+| Agent | No examples | 12 / 8 | 6 | 2 | −0.007 to +0.067 | 0.289 | no measurable difference |
+
+Model use, from the summaries:
+
+| Run | Model calls | Input tokens, median / 90th percentile | Model time, median / 90th percentile | Model time, total |
+|---|---|---|---|---|
+| Agent | 383 | 2,885.5 / 11,609 | 19.2 s / 47.0 s | 3,822 s |
+| No values | 386 | 3,230 / 11,060 | 19.4 s / 51.3 s | 4,033 s |
+| No rules | 378 | 2,696 / 10,959 | 20.5 s / 56.4 s | 4,427 s |
+| No examples | 372 | 2,937 / 10,402 | 19.7 s / 52.0 s | 4,200 s |
+
+- **The fix did what it was for.** `database:undefined_function` fell from 13 to 4.
+  Reading the records, two questions still fail with `round(double precision, integer)`
+  (151 and 315, where the rounded columns are themselves floating point, so no cast in
+  the example is involved). Of the eleven that
+  failed before, eight now run and give wrong rows, and 337 is correct. The count of
+  correct answers did not change: 337 was gained, and 452 was lost, because the model
+  added a column the question didn't ask for.
+- **No example-off run changed.** The no-examples prompt doesn't contain the examples, so
+  the fix doesn't touch it: its 150 outcomes and correct questions are the same as in
+  the first no-examples run.
+- **Every comparison is "no measurable difference".** Without rules the agent answered
+  14, two more than with them. That isn't measured either (4 against 2 disagreeing
+  questions, p = 0.688).
+
+### Defaults set by ADR 0018's rule
+
+Each of the three items showed no measurable difference against the agent without it.
+So the simpler and cheaper setting becomes the default. `values`, `rules` and `examples`
+are now **off by default** (`AgentSettings` and `sqlwarden.example.yaml`), and each can
+be switched on in the configuration's `agent:` section. This was changed after the runs
+above. The runs don't depend on it, because `scripts/evaluate.py` writes out every
+setting of the evaluated agent, and the run identity records them.
+
+- `init` still builds the value index, so switching `values` on needs no new `init`.
+  The cost is a file of stored values that is unused while the setting is off; it holds
+  only what the data policy already allows for sample values.
+- The rule, read literally, also covers M4's parts (semantic layer, linking, repair) and
+  the agent against the baseline, which showed no measurable difference either. Those
+  defaults are unchanged, and whether to apply the rule to them is the owner's decision.

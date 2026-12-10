@@ -1,6 +1,6 @@
 # 0018. Comparing evaluation runs question by question
 
-- Status: Proposed
+- Status: Approved
 - Date: 2026-12-09
 
 ## Context

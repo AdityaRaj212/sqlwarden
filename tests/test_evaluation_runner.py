@@ -303,6 +303,25 @@ def test_summary_of_agent_records() -> None:
     assert summary["chars_per_token"]["min"] == 3.0
 
 
+def test_summary_shape_of_wrong_rows() -> None:
+    def rec(qid: int, outcome: str, predicted: int | None, gold: int) -> dict[str, Any]:
+        return {
+            "question_id": qid, "db_id": "a", "difficulty": "simple", "outcome": outcome,
+            "correct": outcome == "correct", "predicted_rows": predicted, "gold_rows": gold,
+        }  # fmt: skip
+
+    records = [
+        rec(1, "wrong_rows", 3, 3),
+        rec(2, "wrong_rows", 0, 4),
+        rec(3, "wrong_rows", 7, 2),
+        rec(4, "correct", 3, 3),
+        rec(5, "database_error", None, 1),
+    ]
+    assert summarize(records, [1, 2, 3, 4, 5])["wrong_rows_shape"] == {
+        "questions": 3, "same_row_count_as_gold": 1, "zero_rows": 1,
+    }  # fmt: skip
+
+
 @pytest.mark.db
 @pytest.mark.usefixtures("env")
 def test_agent_records_every_call_and_attempt(gold: psycopg.Connection, tmp_path: Path) -> None:

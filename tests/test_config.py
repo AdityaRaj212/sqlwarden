@@ -97,6 +97,8 @@ class TestSemanticAndAgentSettings:
         assert config.sample_values == "all"
         assert (config.agent.semantic, config.agent.linking) == (True, True)
         assert config.agent.max_attempts == 3
+        # Off by ADR 0018's rule: no measurable difference on the M4b tuning runs.
+        assert (config.agent.values, config.agent.rules, config.agent.examples) == (False,) * 3
         source = config.data_source("superhero")
         assert source.exclude_columns == ()
         assert config.samples_allowed(source)

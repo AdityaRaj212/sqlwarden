@@ -1,9 +1,10 @@
-"""Run the baseline or the agent on BIRD Mini-Dev questions (plan M3, M4).
+"""Run the baseline or the agent on BIRD Mini-Dev questions (plan M3, M4, M4b).
 
 - Baseline (ADR 0013): the plain schema (column names and types), the question and
   BIRD's evidence hint in one prompt, one model call, no repair.
-- Agent (ADR 0005, 0012): the semantic layer of data/bird/semantic/ (scripts/
-  bird_semantic.py), schema linking and repair. `--ablation` switches one part off.
+- Agent (ADR 0005, 0012, 0019, 0021, 0022): the semantic layer of data/bird/semantic/
+  (scripts/bird_semantic.py) with its value index, schema linking, repair, PostgreSQL
+  rules and fixed examples. `--ablation` switches one part off.
 
 Every question goes through the same code as `sqlwarden ask` and the full safety
 pipeline, with the evaluation limits for predictions (sqlwarden.evaluation.scorer), and
@@ -12,7 +13,7 @@ is recorded in the audit log.
 Only tuning questions can be run. Held-out questions are for reported results and are
 run once, after tuning ends (ADR 0013).
 
-Output, in runs/m4/<run-id>/:
+Output, in runs/m4b/<run-id>/ (M3 and M4 runs stay in runs/m3/ and runs/m4/):
 - run.json: the run's identity (dataset and split hashes, model digest and settings,
   harness and its settings, prompt hashes, semantic files' hashes, limits, a hash of
   the source code) and one entry per session;
@@ -70,16 +71,18 @@ SCHEMA_MAP = DATA / "baseline_schema_postgresql.json"
 SEMANTIC_DIR = DATA / "semantic"
 SPLIT = ROOT / "data" / "splits" / "bird_mini_dev_postgresql.json"
 SOURCE = ROOT / "src" / "sqlwarden"
-RUNS = ROOT / "runs" / "m4"
+RUNS = ROOT / "runs" / "m4b"
 
 # The pinned evaluation model (docs/verification.md, "Local model"). The output limit is
-# raised from 1,024: in M0 one reply reached 1,008 tokens.
+# raised from 1,024: in M0 one reply reached 1,008 tokens. The context is 16,384 tokens
+# from M4b (was 8,192): every BIRD whole schema then fits with room for the longest
+# reply, at 5.5 GB all on the GPU (scripts/context_probe.py; verification.md, M4b).
 MODEL = ModelConfig(
     id="eval",
     provider="ollama",
     model="qwen2.5-coder:7b",
     data_use="local",
-    context_tokens=8192,
+    context_tokens=16384,
     max_output_tokens=2048,
     temperature=0.0,
     seed=0,
@@ -87,11 +90,19 @@ MODEL = ModelConfig(
 )
 PINNED_DIGEST = "dae161e27b0e90dd1856c8bb3209201fd6736d8eb66298e75ed87571486f4364"
 
+# The agent with every part on, written out so that a change of the library's defaults
+# (ADR 0018's rule) does not change what an evaluation run measures.
+FULL_AGENT = AgentSettings(
+    semantic=True, linking=True, max_attempts=3, values=True, rules=True, examples=True
+)
 ABLATIONS = {
-    "none": AgentSettings(),
-    "no-semantic": AgentSettings(semantic=False),
-    "no-linking": AgentSettings(linking=False),
-    "no-repair": AgentSettings(max_attempts=1),
+    "none": FULL_AGENT,
+    "no-semantic": FULL_AGENT.model_copy(update={"semantic": False}),
+    "no-linking": FULL_AGENT.model_copy(update={"linking": False}),
+    "no-repair": FULL_AGENT.model_copy(update={"max_attempts": 1}),
+    "no-values": FULL_AGENT.model_copy(update={"values": False}),
+    "no-rules": FULL_AGENT.model_copy(update={"rules": False}),
+    "no-examples": FULL_AGENT.model_copy(update={"examples": False}),
 }
 
 
@@ -156,7 +167,10 @@ def harness_identity(harness: str, ablation: str, config: Config) -> dict[str, A
             "prompt_template_sha256": hashlib.sha256(prompt.TEMPLATE.encode()).hexdigest(),
         }
     return {
-        "harness": "agent: semantic layer, linking, repair (ADR 0005, 0012)",
+        "harness": (
+            "agent: semantic layer, linking, repair, matched values, rules and examples "
+            "(ADR 0005, 0012, 0019, 0021, 0022)"
+        ),
         "ablation": ablation,
         "agent_settings": ABLATIONS[ablation].model_dump(),
         "prompt_template_sha256": context.template_sha256(),

@@ -3,6 +3,8 @@
 - `init` drafts the source's semantic file from the catalog with the source's read-only
   role, and lists the columns it sampled so the owner can review them (design 6). It
   writes the overrides starter only if there is none, so hand edits are never lost.
+  When samples are allowed it also writes the value index (ADR 0019), from the same
+  columns; when they are not, it removes an old index.
 - `ask` answers with the agent (link, generate, repair; ADR 0005). Before the request,
   the semantic files are checked against the configuration and the database.
 
@@ -27,11 +29,13 @@ from sqlwarden.providers import create_provider
 from sqlwarden.providers.base import Provider, ProviderError
 from sqlwarden.safety.pipeline import Attempt
 from sqlwarden.semantic import (
+    build_values,
     check_catalog,
     generate,
     load_layer,
     overrides_path,
     write_generated,
+    write_values,
 )
 
 MAX_ROWS_SHOWN = 50
@@ -76,8 +80,10 @@ def _init(config: Config, source_name: str) -> int:
     had_overrides = overrides_path(config.semantic_dir, source.name).exists()
     with connect(source.dsn()) as conn:
         file = generate(conn, source, samples=samples)
+        index = build_values(conn, source, file) if samples else None
     path = write_generated(config.semantic_dir, file)
     print(f"wrote {path}")
+    values = write_values(config.semantic_dir, index, source.name)
     overrides = overrides_path(config.semantic_dir, source.name)
     print(f"{'kept' if had_overrides else 'created'} {overrides}")
     sampled = [f"{t.name}.{c.name}" for t in file.tables for c in t.columns if c.samples]
@@ -87,6 +93,15 @@ def _init(config: Config, source_name: str) -> int:
         print(f"sampled columns ({len(sampled)}), review them and exclude sensitive ones:")
         for name in sampled:
             print(f"  {name}")
+    if index is not None and values is not None:
+        indexed = [c for c in index.columns if c.skipped is None]
+        print(
+            f"wrote {values}: distinct values of {len(indexed)} text columns "
+            f"({len(index.columns) - len(indexed)} skipped)"
+        )
+        for c in index.columns:
+            if c.skipped:
+                print(f"  skipped {c.table}.{c.column}: {c.skipped}")
     return 0
 
 

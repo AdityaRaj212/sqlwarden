@@ -106,6 +106,8 @@ def test_init_writes_the_files_and_lists_sampled_columns(
     out = capsys.readouterr().out
     assert "test.generated.yaml" in out and "created" in out
     assert "  items.name" in out  # sampled, so listed for review
+    assert "test.values.json: distinct values of 1 text columns (0 skipped)" in out
+    assert '"apple"' in (tmp_path / "semantic" / "test.values.json").read_text()
     overrides = tmp_path / "semantic" / "test.overrides.yaml"
     overrides.write_text("tables:\n  - name: items\n    description: Fruit.\n")
     init(config)

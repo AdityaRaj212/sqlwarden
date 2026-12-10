@@ -126,6 +126,11 @@ class AgentSettings(_Strict):
     semantic: bool = True  # descriptions, keys and sample values; off: names and types only
     linking: bool = True  # pick tables first; off: the whole schema every time
     max_attempts: int = Field(3, ge=1, le=10)  # the first attempt and its repairs (F3)
+    # Off by default: none showed a measurable difference on the M4b tuning runs, and
+    # ADR 0018's rule then makes the simpler setting the default.
+    values: bool = False  # stored values matching the question's words (ADR 0019)
+    rules: bool = False  # five PostgreSQL rules in the prompt (ADR 0021)
+    examples: bool = False  # three worked examples on the fixture schema (ADR 0021, 0022)
 
 
 class Config(_Strict):

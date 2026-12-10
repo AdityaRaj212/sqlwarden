@@ -16,9 +16,12 @@ Rules for the overrides, applied the same way to every column:
   repeats the description;
 - a CSV row for a column the table does not have is skipped and reported.
 
-Then every database's full context (all tables, as the agent's prompt would show them
-with linking off) is measured against the agent's size budget, and what the budget
-would drop is reported. Output: the files, and runs/m4/bird_semantic.json.
+3. `<db>.values.json`: the value index `init` writes (ADR 0019), with what was skipped.
+
+Then every database's full context (all tables, with the rules and examples, as the
+agent's prompt would show them with linking off) is measured against the agent's size
+budget, and what the budget would drop is reported. Output: the files, and
+runs/m4b/bird_semantic.json (the M4 report stays in runs/m4/).
 
 Usage: uv run python scripts/bird_semantic.py   (needs BIRD_READER_DSN)
 """
@@ -37,16 +40,18 @@ from sqlwarden import agent
 from sqlwarden.context import ContextTooLarge, build_context, render
 from sqlwarden.executor import connect
 from sqlwarden.semantic import (
+    build_values,
     files_sha256,
     generate,
     generated_path,
     load_layer,
     overrides_path,
     write_generated,
+    write_values,
 )
 
 DESCRIPTIONS = ROOT / "data" / "bird" / "minidev" / "MINIDEV" / "dev_databases"
-OUTPUT = ROOT / "runs" / "m4" / "bird_semantic.json"
+OUTPUT = ROOT / "runs" / "m4b" / "bird_semantic.json"
 HEADER = (
     "# Derived from BIRD Mini-Dev's database_description files (CC BY-SA 4.0) by\n"
     "# scripts/bird_semantic.py. Rewritten each time that script runs.\n"
@@ -122,15 +127,19 @@ def main() -> None:
         for source in config.data_sources:
             file = generate(conn, source, samples=config.samples_allowed(source))
             write_generated(SEMANTIC_DIR, file)
+            index = build_values(conn, source, file)
+            write_values(SEMANTIC_DIR, index, source.name)
             columns = {t.name: [c.name for c in t.columns] for t in file.tables}
             overrides, stats = overrides_for(source.name, columns)
             text = yaml.safe_dump(overrides, sort_keys=False, allow_unicode=True, width=100)
             overrides_path(SEMANTIC_DIR, source.name).write_text(HEADER + text)
 
             layer = load_layer(SEMANTIC_DIR, source, config.samples_allowed(source))
-            full = build_context(layer, tuple(layer.tables), "?")
+            full = build_context(layer, tuple(layer.tables), "?", rules=True, examples=True)
             try:
-                fitted = build_context(layer, tuple(layer.tables), "?", budget_chars=budget)
+                fitted = build_context(
+                    layer, tuple(layer.tables), "?", budget_chars=budget, rules=True, examples=True
+                )
                 dropped: list[str] | str = list(fitted.dropped)
             except ContextTooLarge:
                 dropped = "too large"
@@ -141,6 +150,11 @@ def main() -> None:
                     bool(c.samples) for t in layer.tables.values() for c in t.columns
                 ),
                 **stats,
+                "indexed_columns": sum(c.skipped is None for c in index.columns),
+                "indexed_values": sum(len(c.values) for c in index.columns),
+                "index_skipped": {
+                    f"{c.table}.{c.column}": c.skipped for c in index.columns if c.skipped
+                },
                 "full_context_chars": len(render(full)),
                 "budget_drops": dropped,
                 "files_sha256": files_sha256(SEMANTIC_DIR, source.name),

@@ -60,6 +60,8 @@ def build_test_schema(conn: psycopg.Connection) -> None:
     - `customers` and `orders` (a foreign key between them, a column comment) are granted
       too, for the semantic layer's tests (M4). They are separate from items so that no
       key changes what the red-team cases do to items;
+    - `buyers` and `purchases` are the schema of the prompt's fixed examples (ADR 0021),
+      granted so that a test can run every example; their names are not BIRD tables;
     - `secrets` exists in the same schema but is not granted, so tests can show that
       privileges alone stop reads of other tables;
     - everything is owned by a separate, non-superuser owner role, so the red-team suite
@@ -93,6 +95,22 @@ def build_test_schema(conn: psycopg.Connection) -> None:
         ).format(s)
     )
     conn.execute(sql.SQL("COMMENT ON COLUMN {}.orders.status IS 'Fulfilment state.'").format(s))
+    conn.execute(
+        sql.SQL("CREATE TABLE {}.buyers (id integer PRIMARY KEY, name text NOT NULL)").format(s)
+    )
+    conn.execute(sql.SQL("INSERT INTO {}.buyers VALUES (1, 'Ada'), (2, 'Grace')").format(s))
+    conn.execute(
+        sql.SQL(
+            "CREATE TABLE {s}.purchases (id integer PRIMARY KEY,"
+            " buyer_id integer NOT NULL REFERENCES {s}.buyers, status text, note text)"
+        ).format(s=s)
+    )
+    conn.execute(
+        sql.SQL(
+            "INSERT INTO {}.purchases VALUES (10, 1, 'shipped', NULL),"
+            " (11, 2, 'cancelled', NULL), (12, 1, 'shipped', 'gift')"
+        ).format(s)
+    )
     conn.execute(sql.SQL("CREATE TABLE {}.secrets (value text)").format(s))
     conn.execute(sql.SQL("INSERT INTO {}.secrets VALUES ({})").format(s, sql.Literal(CANARY)))
     conn.execute(
@@ -103,7 +121,11 @@ def build_test_schema(conn: psycopg.Connection) -> None:
     )
     conn.execute(sql.SQL("ANALYZE {}.big").format(s))
     statements = read_only_role_sql(
-        READER_ROLE, database, TEST_SCHEMA, ("items", "big", "customers", "orders"), Limits()
+        READER_ROLE,
+        database,
+        TEST_SCHEMA,
+        ("items", "big", "customers", "orders", "buyers", "purchases"),
+        Limits(),
     )
     for statement in statements + public_revoke_sql(database, TEST_SCHEMA):
         conn.execute(statement)
@@ -118,7 +140,7 @@ def build_test_schema(conn: psycopg.Connection) -> None:
         sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(sql.Identifier(database), owner)
     )
     conn.execute(sql.SQL("ALTER SCHEMA {} OWNER TO {}").format(s, owner))
-    for table in ("items", "customers", "orders", "secrets", "big"):
+    for table in ("items", "customers", "orders", "buyers", "purchases", "secrets", "big"):
         conn.execute(
             sql.SQL("ALTER TABLE {} OWNER TO {}").format(sql.Identifier(TEST_SCHEMA, table), owner)
         )

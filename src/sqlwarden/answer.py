@@ -70,6 +70,7 @@ class Answer:
     linking: Linking | None = None  # None: no linking step (baseline, or switched off)
     widened_at: int | None = None  # the attempt that switched to the whole schema
     context_dropped: tuple[str, ...] = ()  # what the size budget left out
+    matched_values: tuple[str, ...] = ()  # "table.column: value" shown to the model (ADR 0019)
     stop_reason: StopReason | None = None
     stop_detail: str | None = None
 

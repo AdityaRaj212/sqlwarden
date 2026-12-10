@@ -1,6 +1,6 @@
 # Build plan
 
-Status: **approved, Phase 2** (2026-12-04). M0 to M4 are complete (see [verification.md](verification.md)). M4b was added on 2026-12-09 and is proposed, with ADRs 0018 to 0020; M5 has not started. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05.
+Status: **approved, Phase 2** (2026-12-04). M0 to M4 are complete (see [verification.md](verification.md)). M4b was added and approved on 2026-12-09, with ADRs 0018 to 0020 (0020 superseded by 0021, approved the same day); its runs are reported, the percentage example was fixed by ADR 0022 (2026-12-10), and ADR 0018's rule set the defaults; it awaits the owner's review; M5 has not started. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05.
 
 Based on [requirements.md](requirements.md), [design.md](design.md) and the records in [adr/](adr/).
 
@@ -149,7 +149,7 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 
 ## M4b: Measured accuracy work
 
-**Status:** proposed (2026-12-09), not approved.
+**Status:** approved (2026-12-09). Tasks 1 to 5 are done and the runs are reported in [verification.md](verification.md#results-on-the-tuning-split-1); the acceptance criteria are met. The owner decided (2026-12-10) to fix the examples' `ROUND` error first ([ADR 0022](adr/0022-percentage-example-casts-to-numeric.md)), rerun the agent and its ablations, and then apply ADR 0018's rule to the defaults. Both are done: `values`, `rules` and `examples` are off by default ([verification.md](verification.md#defaults-set-by-adr-0018s-rule)). Awaiting the owner's review, and a decision on whether the rule also applies to M4's parts.
 
 **Goal:** raise the agent's accuracy with general measures, and be able to tell a real difference from chance. M4's agent answered 9 tuning questions correctly against the baseline's 12, and no part showed a measurable gain.
 
@@ -157,13 +157,13 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 1. `scripts/compare_runs.py` ([ADR 0018](adr/0018-comparing-evaluation-runs.md)): a paired comparison of two complete runs. The summary gains the shape of wrong-row answers (same number of rows as gold, zero rows). First use: re-read the M4 runs, with no new runs.
 2. Size budget: the M4 runs measured prompts at 2.67 characters per token, below the 3.0 the budget assumes. Lower `CHARS_PER_TOKEN` to 2.5. Optionally, after measuring memory and time, raise the evaluation profile's context from 8,192 to 16,384 tokens, so that whole schemas fit with nothing dropped (owner's decision, below).
 3. Value index and matching ([ADR 0019](adr/0019-matching-question-words-to-stored-values.md)): built by `init` within the data policy, matched in code at question time, and an untrusted context item. Agent setting `values`; ablation `no-values`.
-4. PostgreSQL rules and fixed examples ([ADR 0020](adr/0020-postgresql-rules-and-fixed-examples.md)): trusted context items in the generate and repair prompts. Agent settings `rules` and `examples`; ablations `no-rules` and `no-examples`.
+4. PostgreSQL rules and fixed examples ([ADR 0020](adr/0020-postgresql-rules-and-fixed-examples.md), superseded by [ADR 0021](adr/0021-example-schema-without-bird-names.md) for the examples' table names, and by [ADR 0022](adr/0022-percentage-example-casts-to-numeric.md) for the percentage example's cast): trusted context items in the generate and repair prompts. Agent settings `rules` and `examples`; ablations `no-rules` and `no-examples`.
 5. Runs on the tuning split: the agent and the three new ablations, plus the baseline if the evaluation profile changes. Each is compared with the baseline and with the M4 agent using `compare_runs.py`.
 
 **Acceptance criteria**
 - `compare_runs.py` refuses incomplete runs and runs with different questions or limits. On hand-made records its counts, p-value and interval match values worked out by hand.
 - The value index never reads an excluded column or a key, respects `public_only`, and keeps to its limits. Matches are labelled untrusted and are dropped in the order ADR 0019 gives.
-- Every example's SQL passes the allowlist and runs on the fixture database. No rule or example names a BIRD database, table, column or value.
+- Every example's SQL passes the allowlist and runs on the fixture database. No example table name is a BIRD table name, and no rule or example names a BIRD database (ADR 0021).
 - The baseline prompt is unchanged: its template hash is the same as in M3 and M4.
 - Results are reported by the rule of ADR 0018, including "no measurable difference".
 

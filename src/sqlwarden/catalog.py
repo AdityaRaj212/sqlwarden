@@ -10,6 +10,10 @@ the catalog tables it reads).
 - Keys come from pg_constraint. Only keys between the tables asked for are reported.
 - Sample values: the first few distinct non-null values of a column, cast to text and
   truncated. They are database contents, so they are untrusted (design 4.2).
+- Distinct values for the value index (ADR 0019): every distinct value of a short text
+  column, or nothing if there are too many or one is too long. This scans the whole
+  column, so the cost limit is lifted for this fixed query; the statement timeout of
+  the source still bounds it, and a column that times out is skipped.
 """
 
 from dataclasses import dataclass
@@ -31,6 +35,8 @@ CATALOG_LIMITS = Limits(row_limit=100_000, max_result_bytes=100_000_000, max_cos
 SAMPLE_ROWS = 100  # rows read to find distinct values; LIMIT keeps the scan short
 SAMPLE_COUNT = 3
 SAMPLE_CHARS = 40
+INDEX_VALUES = 1_000  # ADR 0019: more distinct values than this is free text or names
+INDEX_CHARS = 60
 
 
 @dataclass(frozen=True)
@@ -157,6 +163,40 @@ def sample_values(
         if len(seen) == count:
             break
     return tuple(seen)
+
+
+def distinct_values(
+    conn: psycopg.Connection,
+    schema: str,
+    table: str,
+    column: str,
+    limits: Limits,
+    max_values: int = INDEX_VALUES,
+    max_chars: int = INDEX_CHARS,
+) -> tuple[str, ...] | str:
+    """Every distinct non-null value of a column, sorted, or why the column is skipped."""
+    statement = sql.SQL(
+        "SELECT DISTINCT {col}::text FROM {table} WHERE {col} IS NOT NULL LIMIT {n}"
+    ).format(
+        col=sql.Identifier(column),
+        table=sql.Identifier(schema, table),
+        n=sql.Literal(max_values + 1),
+    )
+    outcome = run_query(
+        conn,
+        statement.as_string(conn),
+        limits.model_copy(update={"row_limit": max_values + 1, "max_cost": float("inf")}),
+    )
+    if isinstance(outcome, QueryFailure):
+        if outcome.kind == "timeout":
+            return "timed out"
+        raise SchemaError(f"reading {table}.{column} failed: {outcome.kind}: {outcome.message}")
+    values = [str(value) for (value,) in outcome.rows]
+    if len(values) > max_values or outcome.truncated:
+        return f"more than {max_values:,} values"
+    if any(len(v) > max_chars for v in values):
+        return f"a value longer than {max_chars} characters"
+    return tuple(sorted(values))
 
 
 def _truncate(text: str, chars: int) -> str:

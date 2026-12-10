@@ -88,7 +88,9 @@ def test_data_source_connections_are_opened_by_the_tool_and_setup_code() -> None
     }
 
 
-@pytest.mark.parametrize("module", ["agent.py", "linker.py", "context.py", "answer.py"])
+@pytest.mark.parametrize(
+    "module", ["agent.py", "linker.py", "context.py", "answer.py", "matching.py"]
+)
 def test_the_agent_side_has_no_database_access(module: str) -> None:
     found = imports(modules()[module])
     assert not {i for i in found if i == "psycopg" or i.startswith("psycopg.")}

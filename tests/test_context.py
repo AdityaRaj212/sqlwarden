@@ -1,7 +1,18 @@
 """The context boundary: what the model sees, labelled by origin and trust (design 7)."""
 
-import pytest
+import json
+import re
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
 
+import pytest
+import sqlglot
+from sqlglot import exp
+
+from sqlwarden import context as context_module
+from sqlwarden import executor
+from sqlwarden.config import DataSourceConfig
 from sqlwarden.context import (
     ContextTooLarge,
     Feedback,
@@ -9,6 +20,8 @@ from sqlwarden.context import (
     build_link_context,
     render,
 )
+from sqlwarden.evaluation.dataset import tables_from_schema_map
+from sqlwarden.safety.pipeline import run_checked
 from sqlwarden.semantic import (
     Column,
     ForeignKeyEntry,
@@ -16,6 +29,13 @@ from sqlwarden.semantic import (
     Reference,
     SemanticLayer,
     Table,
+)
+from tests.audit_fakes import RecordingAudit
+from tests.conftest import TEST_SCHEMA
+
+# BIRD's tables, when the dataset has been fetched (it is not committed).
+BIRD_SCHEMA_MAP = (
+    Path(__file__).resolve().parent.parent / "data" / "bird" / "baseline_schema_postgresql.json"
 )
 
 
@@ -167,3 +187,128 @@ def test_link_context_lists_tables_and_columns() -> None:
         context.items[0].text
     )
     assert "JSON" in render(context)
+
+
+class TestRulesExamplesAndMatches:
+    """ADRs 0019 and 0021: new items, their trust, and where the budget drops them."""
+
+    def lay(self) -> SemanticLayer:
+        base = layer()
+        return SemanticLayer(
+            base.source, base.db_schema, base.tables, base.glossary, True,
+            {"orders": {"status": ("C", "S")}},
+        )  # fmt: skip
+
+    def build(self, **kw: Any) -> Any:
+        return build_context(
+            self.lay(), ("customers", "orders"), "How many?", "shipped means status = 'S'",
+            rules=True, examples=True, values=True, **kw,
+        )  # fmt: skip
+
+    def test_items_are_labelled(self) -> None:
+        assert kinds(self.build()) == [
+            ("rules", "trusted"),
+            ("examples", "trusted"),
+            ("schema", "trusted"),
+            ("samples", "untrusted"),
+            ("matches", "untrusted"),
+            ("glossary", "trusted"),
+            ("hint", "untrusted"),
+            ("question", "untrusted"),
+        ]
+        context = self.build()
+        assert context.items[4].text == "orders.status: 'S'"
+        assert [m.value for m in context.matches] == ["S"]
+
+    def test_off_by_default_and_matches_need_the_semantic_layer(self) -> None:
+        plain = build_context(self.lay(), ("orders",), "q 'S'")
+        assert not {"rules", "examples", "matches"} & {k for k, _ in kinds(plain)}
+        bare = build_context(self.lay(), ("orders",), "q 'S'", semantic=False, values=True)
+        assert "matches" not in {k for k, _ in kinds(bare)}
+
+    def test_drop_order(self) -> None:
+        full = len(render(self.build()))
+        assert self.build(budget_chars=full - 1).dropped == ("examples",)
+        budget = next(b for b in range(100, full) if self.fits(b))
+        smallest = self.build(budget_chars=budget)
+        assert smallest.dropped == ("examples", "samples", "matches", "values", "descriptions")
+        assert smallest.matches == ()
+        assert kinds(smallest)[0] == ("rules", "trusted")  # rules are never dropped
+
+    def fits(self, budget: int) -> bool:
+        try:
+            self.build(budget_chars=budget)
+        except ContextTooLarge:
+            return False
+        return True
+
+    def test_template_hash_covers_rules_and_examples(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        before = context_module.template_sha256()
+        monkeypatch.setattr(context_module, "RULES", context_module.RULES + "\n6. More.")
+        assert context_module.template_sha256() != before
+
+    def test_examples_use_only_the_fixture_schema(self) -> None:
+        for _, sql in context_module.EXAMPLES:
+            tree = sqlglot.parse_one(sql, read="postgres")
+            assert {t.name for t in tree.find_all(exp.Table)} <= {"buyers", "purchases"}
+
+    def test_example_tables_are_not_bird_tables(self) -> None:
+        # ADR 0021: generic column names (id, name, status) cannot be avoided, and SQL
+        # keywords such as ORDER are not names; table names and database names can.
+        if not BIRD_SCHEMA_MAP.exists():
+            pytest.skip("BIRD data not fetched")
+        tables = tables_from_schema_map(BIRD_SCHEMA_MAP.read_text())
+        bird = {t.lower() for names in tables.values() for t in names} | set(tables)
+        used = {"buyers", "purchases"}
+        assert not {n for t in used for n in (t, t.rstrip("s"))} & bird
+        fixed = context_module.RULES + json.dumps(context_module.EXAMPLES)
+        assert not set(re.findall(r"[a-z_0-9]+", fixed.lower())) & set(tables)  # databases
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(("question", "sql"), context_module.EXAMPLES)
+def test_examples_pass_the_allowlist_and_run(reader_dsn: str, question: str, sql: str) -> None:
+    source = DataSourceConfig.model_validate(
+        {
+            "name": "shop",
+            "dsn_env": "UNUSED",
+            "schema": TEST_SCHEMA,
+            "tables": ("buyers", "purchases"),
+            "data_policy": "public",
+        }
+    )
+    with executor.connect(reader_dsn) as conn:
+        attempt = run_checked(conn, sql, source, RecordingAudit(), uuid4())
+    assert attempt.rejection is None and attempt.failure is None, question
+    assert attempt.result is not None and attempt.result.rows
+
+
+def test_no_example_casts_to_floating_point() -> None:
+    # ADR 0022: the model copies an example's shape into ROUND(x, places), which
+    # PostgreSQL has only for numeric; ROUND(double precision, integer) does not exist.
+    for _, sql in context_module.EXAMPLES:
+        tree = sqlglot.parse_one(sql, read="postgres")
+        types = {c.to.sql(dialect="postgres").upper() for c in tree.find_all(exp.Cast)}
+        assert not types & {"REAL", "DOUBLE PRECISION", "FLOAT"}, sql
+
+
+@pytest.mark.db
+def test_percentage_example_can_be_rounded(reader_dsn: str) -> None:
+    # ADR 0022: wrapped in ROUND(..., 2), as a question asking for a rounded result
+    # makes the model write it, the percentage example must still run.
+    question, sql = context_module.EXAMPLES[0]
+    assert "percentage" in question
+    source = DataSourceConfig.model_validate(
+        {
+            "name": "shop",
+            "dsn_env": "UNUSED",
+            "schema": TEST_SCHEMA,
+            "tables": ("buyers", "purchases"),
+            "data_policy": "public",
+        }
+    )
+    expression = sql.removeprefix("SELECT ").split(" FROM ")[0]
+    rounded = f"SELECT ROUND({expression}, 2) FROM purchases"
+    with executor.connect(reader_dsn) as conn:
+        attempt = run_checked(conn, rounded, source, RecordingAudit(), uuid4())
+    assert attempt.rejection is None and attempt.failure is None, attempt.failure

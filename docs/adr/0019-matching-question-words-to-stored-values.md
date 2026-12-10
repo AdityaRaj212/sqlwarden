@@ -1,6 +1,6 @@
 # 0019. Matching question words to stored values
 
-- Status: Proposed
+- Status: Approved
 - Date: 2026-12-09
 
 ## Context

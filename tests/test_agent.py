@@ -64,6 +64,7 @@ def make_layer() -> SemanticLayer:
         },
         glossary=(),
         overrides_used=False,
+        values={"orders": {"status": ("cancelled", "shipped")}},
     )
 
 
@@ -92,6 +93,14 @@ def run(
     return result, provider, audit
 
 
+ALL_ON = AgentSettings(values=True, rules=True, examples=True)
+
+
+def schema_of(prompt: str) -> str:
+    """The schema section only: the examples have their own CREATE TABLE lines."""
+    return prompt.split("### Schema (")[1].split("\n### ")[0]
+
+
 def purposes(audit: RecordingAudit) -> list[str]:
     return [r.purpose for r in audit.records if isinstance(r, LlmCallRecord)]
 
@@ -113,7 +122,8 @@ class TestLoop:
         assert result.linking is not None and result.linking.tables == ("orders",)
         link_prompt, sql_prompt = provider.prompts
         assert "customers: Columns: id, name" in link_prompt
-        assert "CREATE TABLE orders" in sql_prompt and "CREATE TABLE customers" not in sql_prompt
+        schema = schema_of(sql_prompt)
+        assert "CREATE TABLE orders" in schema and "CREATE TABLE customers" not in schema
         assert purposes(audit) == ["link", "generate"]
         link_event = next(e for e in audit.records if isinstance(e, EventRecord))
         assert (link_event.stage, link_event.decision, link_event.attempt) == ("link", "linked", 0)
@@ -133,7 +143,7 @@ class TestLoop:
         assert "Previous attempt (untrusted" in repair_prompt
         assert "SELECT nme FROM orders" in repair_prompt
         assert 'column "nme" does not exist' in repair_prompt
-        assert "CREATE TABLE customers" in repair_prompt  # the whole schema now
+        assert "CREATE TABLE customers" in schema_of(repair_prompt)  # the whole schema now
         assert purposes(audit) == ["link", "generate", "repair"]
         attempts = [e.attempt for e in audit.records if isinstance(e, EventRecord)]
         assert attempts == [0, 1, 1, 2, 2]  # link; allowlist and execute, twice
@@ -209,13 +219,44 @@ class TestLoop:
         assert result.linking is None
         assert result.stop_reason == "attempt_limit"
         assert len(provider.prompts) == 1
-        assert "CREATE TABLE customers" in provider.prompts[0]
+        assert "CREATE TABLE customers" in schema_of(provider.prompts[0])
 
     def test_without_the_semantic_layer(self) -> None:
         settings = AgentSettings(semantic=False, linking=False)
         _, provider, _ = run([sql("SELECT 1")], settings=settings)
         assert "One row per order" not in provider.prompts[0]
         assert "Example values" not in provider.prompts[0]
+
+    def test_rules_examples_and_matched_values(self) -> None:
+        result, provider, _ = run(['["orders"]', sql("SELECT 1")], settings=ALL_ON)
+        prompt = provider.prompts[1]
+        assert "### PostgreSQL rules (trusted" in prompt
+        assert "### Examples on a different database (trusted" in prompt
+        assert "### Stored values that match words of the question (untrusted" in prompt
+        assert "\norders.status: 'shipped'\n" in prompt
+        assert result.matched_values == ("orders.status: shipped",)
+        assert "PostgreSQL rules" not in provider.prompts[0]  # linking is unchanged
+
+    @pytest.mark.parametrize(
+        ("setting", "heading"),
+        [
+            ("rules", "PostgreSQL rules"),
+            ("examples", "Examples on a different database"),
+            ("values", "Stored values that match"),
+        ],
+    )
+    def test_each_can_be_switched_off(self, setting: str, heading: str) -> None:
+        settings = ALL_ON.model_copy(update={setting: False})
+        result, provider, _ = run(['["orders"]', sql("SELECT 1")], settings=settings)
+        assert heading not in provider.prompts[1]
+        assert (result.matched_values == ()) == (setting == "values")
+
+    def test_defaults_leave_them_out(self) -> None:
+        # ADR 0018's rule after the M4b runs: available behind a setting, off by default.
+        result, provider, _ = run(['["orders"]', sql("SELECT 1")])
+        for heading in ("PostgreSQL rules", "Examples on a different", "Stored values that"):
+            assert heading not in provider.prompts[1]
+        assert result.matched_values == ()
 
     def test_a_schema_too_large_for_the_model(self) -> None:
         config = make_config(context_tokens=200, max_output_tokens=100)
@@ -247,4 +288,4 @@ def test_budget_leaves_room_for_the_reply() -> None:
         id="x", provider="ollama", model="m", data_use="local",
         context_tokens=8192, max_output_tokens=2048,
     )  # fmt: skip
-    assert budget_chars(model) == (8192 - 2048) * 3
+    assert budget_chars(model) == (8192 - 2048) * 2.5
