@@ -1,6 +1,6 @@
 # 0018. Comparing evaluation runs question by question
 
-- Status: Approved
+- Status: Approved. The scope of its rule for defaults is narrowed by [0023](0023-defaults-rule-covers-optional-items-only.md)
 - Date: 2026-12-09
 
 ## Context

@@ -313,7 +313,11 @@ def files_sha256(directory: Path, source: str) -> str:
     return digest.hexdigest()
 
 
-def load_layer(directory: Path, source: DataSourceConfig, samples_allowed: bool) -> SemanticLayer:
+def load_layer(
+    directory: Path, source: DataSourceConfig, samples_allowed: bool, values: bool = True
+) -> SemanticLayer:
+    """The source's semantic layer. `values`: read the value index (the agent's `values`
+    setting); when it is off, the index is not needed."""
     gen_path = generated_path(directory, source.name)
     generated = _read(gen_path, GeneratedFile)
     if generated is None:
@@ -348,16 +352,16 @@ def load_layer(directory: Path, source: DataSourceConfig, samples_allowed: bool)
             primary_key=gen.primary_key,
             foreign_keys=gen.foreign_keys + over.foreign_keys,
         )
-    values: dict[str, dict[str, tuple[str, ...]]] = {}
-    if generated.samples and samples_allowed:
-        values = _read_values(directory, source, tables)
+    index: dict[str, dict[str, tuple[str, ...]]] = {}
+    if values and generated.samples and samples_allowed:
+        index = _read_values(directory, source, tables)
     return SemanticLayer(
         source=source.name,
         db_schema=source.db_schema,
         tables=merged,
         glossary=overrides.glossary if overrides else (),
         overrides_used=overrides is not None and bool(overrides.tables or overrides.glossary),
-        values=values,
+        values=index,
     )
 
 

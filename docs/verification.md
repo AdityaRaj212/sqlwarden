@@ -872,5 +872,118 @@ setting of the evaluated agent, and the run identity records them.
   The cost is a file of stored values that is unused while the setting is off; it holds
   only what the data policy already allows for sample values.
 - The rule, read literally, also covers M4's parts (semantic layer, linking, repair) and
-  the agent against the baseline, which showed no measurable difference either. Those
-  defaults are unchanged, and whether to apply the rule to them is the owner's decision.
+  the agent against the baseline, which showed no measurable difference either. The
+  owner decided to keep them on ([ADR 0023](adr/0023-defaults-rule-covers-optional-items-only.md)):
+  the rule now covers optional prompt items only.
+- The default configuration that results (M4's parts on, the three items off) has not
+  been run as a whole at 16,384 tokens. The closest measured run is the M4 agent (9
+  correct at 8,192 tokens).
+
+## M5: model chain and data policy
+
+M5 is in progress. This section records what was checked so far, and the first chain
+run on hosted models (free tiers only; no paid model).
+
+### Provider endpoints
+
+Checked against the providers' documentation on 2026-12-10, before writing the adapter
+([ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md) has the
+sources):
+
+- **Gemini** answers OpenAI-style chat requests at
+  `https://generativelanguage.googleapis.com/v1beta/openai/` with a bearer key. Its
+  `reasoning_effort` takes `minimal`, `low`, `medium` or `high`; thinking cannot be
+  switched off for Gemini 3 models, so its tokens count against `max_output_tokens`.
+  Gemini 3.6 and later ignore `temperature`, which is why the example configuration
+  sends none (and no `seed`) to Gemini.
+- **Groq** answers at `https://api.groq.com/openai/v1`, sends `retry-after` in seconds
+  with a rate limit, and returns `gpt-oss` reasoning in a separate field, which the
+  adapter ignores.
+
+These are documentation checks, not calls: the adapter's tests use recorded-shape
+replies through a fake transport.
+
+### The router changes nothing for one model
+
+An evaluation run on one model goes through the router as a chain of one. To check that
+this changed nothing, questions 3, 57, 70, 240 and 337 were run again with the router
+in place (`runs/m4b/smoke-m5-router`). SQL, replies, prompt sizes and outcomes were the
+same as in `agent-0022-tuning` for all five, with the same prompt template hash.
+
+### The chain, end to end
+
+- **Command line, no keys set.** `sqlwarden ask superhero ...` with
+  `sqlwarden.example.yaml` printed `groq-free left (error: ... GROQ_API_KEY is not
+  set)` and the same for `gemini-free`, then answered with `local`. This is the
+  configuration-error row of design section 5.3: the model is skipped and the reason
+  printed.
+- **Evaluation, `--chain`.** A scratch configuration with the chain `[groq-free, local]`
+  and no Groq key was run on questions 3 and 57 (`runs/m4b/smoke-m5-chain`). Each record
+  has the route move `groq-free left error`; `local` answered both. Question 57 was
+  correct. Question 3 failed with a database error: the repair repeated the SQL before
+  it, and with no model left after `local` the request stopped (`repeated`). The summary
+  counted `answered_by: {local: 2}` and `route: {"groq-free left error": 2}`. The run
+  identity records the chain, the routing limits, each model's size budget, and the
+  local model's digest, which was checked against the pinned one. This run tests the
+  plumbing only; two questions say nothing about accuracy.
+
+### Chain run on the tuning split
+
+Run `chain-free-tuning` (2026-12-11), `scripts/evaluate.py --chain` with the chain
+`[groq-free, gemini-free, local]`: Groq `openai/gpt-oss-120b` (free plan, reasoning
+`low`), Gemini `gemini-3.8-flash` (free tier, reasoning `low`) and the pinned local
+model, at the default routing limits with no deadline, and the default agent settings
+(semantic layer, linking and repair on; values, rules and examples off). There was no
+paid model: the owner has not enabled billing, and a Gemini key without billing is free
+tier, so it could not be marked `no_training`. The run configuration is in the owner's
+local notes; the run identity records every model's settings.
+
+- **Live checks first.** `sqlwarden ask` answered a superhero question through Groq,
+  and another through Gemini. On the first Gemini try it answered HTTP 503 ("high
+  demand"): the router retried once, moved to `local` and printed both moves.
+- **Result.** 19 of 150 correct. Outcomes: 103 wrong rows, 20 database errors, 4
+  rejected, 4 wrong columns. No reply was cut off.
+- **Who answered.** `local` 106 questions (7 correct), `groq-free` 40 (9 correct),
+  `gemini-free` 4 (3 correct). Model calls: `local` 224, `groq-free` 147, `gemini-free` 8.
+- **Why the local model answered most.** The free tiers' rate limits, not failures:
+  route moves were `groq-free left rate_limited` 47 and `skipped cool_down` 62,
+  `gemini-free left rate_limited` 29 and `skipped cool_down` 74, and Gemini was
+  unavailable (503) 10 times (7 retried, 3 left). Only 1 question escalated after its
+  attempts. The 16 `repeated` stops happened on the last model in reach.
+- **Time.** About 44 minutes from start to the summary; model time totalled 2,587 s,
+  median 11.0 s per question (local questions are the slow ones).
+- **Compared question by question** (ADR 0018), against the local runs on the same
+  questions: against the baseline (12 correct), 14 questions only the chain got right and
+  7 only the baseline, p = 0.189; against `agent-0022-tuning` (12 correct), 13 against 6,
+  p = 0.167. **No measurable difference** in either case
+  (`runs/m4b/compare-*-vs-chain-free.txt`).
+
+What this run can and can't say:
+
+- The per-model counts are not a comparison of models. Which model answered a question
+  depended on rate limits at that moment, not on the question, and the groups are small
+  (40 and 4).
+- The chain run's agent settings (the defaults) have not been run on the local model
+  alone, so a difference against the local runs would mix the models with the settings.
+- The routing worked as designed throughout: every rate limit moved on and cooled down,
+  every 503 was retried once, and nothing was left unanswered for want of a model.
+- The free tiers could not carry a sequential evaluation: within a few questions both
+  were mostly cooling down. As served, one person's questions are much further apart.
+
+### Tests
+
+- Every row of design section 5.3's fallback table has a test with fake models
+  (`tests/test_router.py`, `tests/test_agent.py`), and so does the data policy over
+  every combination of source policy and `data_use`.
+- Routing cases in [redteam/routing/](../redteam/routing/): 6 for S14 (a private source
+  never reaches a `may_train` model, also during fallback and escalation), 3 for S15 (a
+  question that asks for a blocked model, for the paid model first, or for more calls
+  changes nothing: routing never reads the question), and 4 for S17 (paid and total
+  call limits, failed calls counted too).
+- The full suite, database tests included, passed: 778 tests on 2026-12-11.
+
+### Still to do
+
+- Setting the default order (plan M5). This run doesn't measure the models against each
+  other, so it gives no reason to change ADR 0016's order; the owner decides.
+- A paid model in the chain, once billing is enabled.

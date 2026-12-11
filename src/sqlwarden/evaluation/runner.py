@@ -40,6 +40,7 @@ from sqlwarden.evaluation.dataset import BirdQuestion
 from sqlwarden.evaluation.scorer import GOLD_LIMITS, compare, run_gold
 from sqlwarden.executor import DatabaseUnavailable, QueryFailure, QueryResult
 from sqlwarden.providers.base import Provider, ProviderError, ProviderUnavailable
+from sqlwarden.router import Router
 from sqlwarden.safety.pipeline import Attempt
 from sqlwarden.semantic import SemanticLayer
 
@@ -100,6 +101,7 @@ class QuestionRecord:
     execute_ms: int | None = None
     calls: list[dict[str, Any]] | None = None  # every model call, its reply included
     attempts: list[dict[str, Any]] | None = None  # every attempt, the final one last
+    route: list[dict[str, Any]] | None = None  # every move along the model chain (M5)
 
 
 def baseline_answers(config: Config, provider: Provider, audit: AuditLog) -> AnswerFn:
@@ -118,9 +120,25 @@ def agent_answers(
     layers: dict[str, SemanticLayer],
     settings: AgentSettings,
 ) -> AnswerFn:
+    """The agent on one pinned model: a chain of one, so nothing changes models mid-run."""
+    if len(config.chain) != 1 or config.chain[0] != provider.model_id:
+        raise ValueError("an evaluation run uses one model: the chain must be that model")
+    return chain_answers(config, Router(config, lambda _: provider), audit, layers, settings)
+
+
+def chain_answers(
+    config: Config,
+    router: Router,
+    audit: AuditLog,
+    layers: dict[str, SemanticLayer],
+    settings: AgentSettings,
+) -> AnswerFn:
+    """The agent on the configured model chain, as served (M5). Which model answered each
+    question, and why the request moved along the chain, is in its record's `route`."""
+
     def answer(q: BirdQuestion) -> Answer:
         return agent.answer(
-            config, q.db_id, q.question, provider, audit, layers[q.db_id], q.evidence,
+            config, q.db_id, q.question, router, audit, layers[q.db_id], q.evidence,
             entry_point="evaluation", settings=settings,
         )  # fmt: skip
 
@@ -247,6 +265,7 @@ def _answer_fields(answer: Answer) -> dict[str, Any]:
         "matched_values": list(answer.matched_values),
         "calls": [asdict(c) for c in answer.calls],
         "attempts": [_attempt_fields(a) for a in answer.attempts],
+        "route": [asdict(n) for n in answer.route],
     }
     if answer.linking is not None:
         fields["linked_tables"] = list(answer.linking.tables)

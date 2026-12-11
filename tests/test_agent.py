@@ -9,8 +9,10 @@ from sqlwarden.agent import answer, budget_chars
 from sqlwarden.answer import Answer, SourceNotAllowed
 from sqlwarden.audit import EventRecord, LlmCallRecord, RequestRecord
 from sqlwarden.config import AgentSettings, Config, DataSourceConfig, Limits, ModelConfig
-from sqlwarden.providers.base import ProviderError, ProviderUnavailable
+from sqlwarden.executor import DatabaseUnavailable
+from sqlwarden.providers.base import ProviderError, ProviderRateLimited, ProviderUnavailable
 from sqlwarden.providers.fake import FakeProvider
+from sqlwarden.router import Router
 from sqlwarden.semantic import Column, ForeignKeyEntry, Reference, SemanticLayer, Table
 from tests.audit_fakes import RecordingAudit
 from tests.conftest import TEST_SCHEMA
@@ -20,8 +22,9 @@ TABLES = ("customers", "orders")
 
 
 def make_config(policy: str = "public", limits: Limits | None = None, **model: Any) -> Config:
+    model = {"data_use": "local", **model}
     return Config(
-        models=(ModelConfig(id="local", provider="ollama", model="m", data_use="local", **model),),
+        models=(ModelConfig(id="local", provider="ollama", model="m", **model),),
         chain=("local",),
         data_sources=(
             DataSourceConfig.model_validate(
@@ -80,11 +83,12 @@ def run(
 ) -> tuple[Answer, FakeProvider, RecordingAudit]:
     provider = FakeProvider(replies, model_id="local")
     audit = audit or RecordingAudit()
+    config = config or make_config()
     result = answer(
-        config or make_config(),
+        config,
         "shop",
         "How many orders were shipped?",
-        provider,
+        Router(config, lambda _: provider),
         audit,
         make_layer(),
         evidence="shipped is a status",
@@ -264,15 +268,20 @@ class TestLoop:
         assert result.stop_reason == "context_too_large"
         assert result.attempts == () and provider.prompts == []
 
-    def test_model_unavailable_is_raised_and_recorded(self) -> None:
+    def test_model_unavailable_is_retried_once_then_raised(self) -> None:
         with pytest.raises(ProviderUnavailable):
-            run(['["orders"]', ProviderUnavailable("down")])
+            run(['["orders"]', ProviderUnavailable("down"), ProviderUnavailable("down")])
+
+    def test_private_source_runs_on_a_local_model(self) -> None:
+        result, _, _ = run(['["orders"]', sql("SELECT count(*) FROM orders")],
+                           config=make_config(policy="private"))  # fmt: skip
+        assert result.result is not None
 
 
-def test_private_source_is_refused_before_anything_runs() -> None:
+def test_private_source_without_an_allowed_model_is_refused_before_anything_runs() -> None:
     audit = RecordingAudit()
-    with pytest.raises(SourceNotAllowed):
-        run([], config=make_config(policy="private"), audit=audit)
+    with pytest.raises(SourceNotAllowed, match="data policy"):
+        run([], config=make_config(policy="private", data_use="may_train"), audit=audit)
     assert audit.records == []
 
 
@@ -289,3 +298,129 @@ def test_budget_leaves_room_for_the_reply() -> None:
         context_tokens=8192, max_output_tokens=2048,
     )  # fmt: skip
     assert budget_chars(model) == (8192 - 2048) * 2.5
+
+
+# --- The model chain inside the loop (design 5.3, the rows the agent owns) ------------
+
+
+def chain_config(**routing: Any) -> Config:
+    base = make_config()
+    models = (
+        ModelConfig(id="first", provider="ollama", model="a", data_use="may_train"),
+        ModelConfig(id="second", provider="ollama", model="b", data_use="no_training",
+                    tier="paid"),
+    )  # fmt: skip
+    return base.model_copy(
+        update={"models": models, "chain": ("first", "second"),
+                "routing": base.routing.model_copy(update=routing)}
+    )  # fmt: skip
+
+
+def run_chain(
+    replies: dict[str, list[str | ProviderError]],
+    settings: AgentSettings | None = None,
+    config: Config | None = None,
+) -> tuple[Answer, dict[str, FakeProvider], RecordingAudit]:
+    fakes = {m: FakeProvider(r, model_id=m) for m, r in replies.items()}
+    audit = RecordingAudit()
+    config = config or chain_config()
+    result = answer(
+        config, "shop", "How many orders were shipped?",
+        Router(config, lambda m: fakes[m.id]), audit, make_layer(),
+        settings=settings or AgentSettings(linking=False),
+    )  # fmt: skip
+    return result, fakes, audit
+
+
+BAD = sql("SELECT nope FROM orders")
+
+
+def bads(prefix: str, n: int) -> list[str | ProviderError]:
+    """Different failing SQL each time, so no repair counts as repeated."""
+    return [sql(f"SELECT {prefix}{i} FROM orders") for i in range(n)]
+
+
+@pytest.mark.db
+class TestChain:
+    def test_repairs_run_out_then_the_next_model_gets_the_last_sql(self) -> None:
+        bad: list[str | ProviderError] = [
+            BAD, sql("SELECT nope2 FROM orders"), sql("SELECT nope3 FROM orders")
+        ]  # fmt: skip
+        result, fakes, _ = run_chain({"first": bad, "second": [sql("SELECT count(*) FROM orders")]})
+        assert result.result is not None
+        assert [c.model_id for c in result.calls] == ["first"] * 3 + ["second"]
+        escalated = fakes["second"].prompts[0]
+        assert "SELECT nope3 FROM orders" in escalated  # the last SQL and what was wrong
+        assert "does not exist" in escalated
+        assert [(n.model_id, n.action, n.reason) for n in result.route] == [
+            ("first", "escalated", "attempt_limit")
+        ]
+        assert result.model_id == "second"
+
+    def test_a_repeated_sql_escalates_at_once(self) -> None:
+        result, fakes, _ = run_chain(
+            {"first": [BAD, BAD], "second": [sql("SELECT count(*) FROM orders")]}
+        )
+        assert result.result is not None
+        assert len(fakes["first"].prompts) == 2
+        assert result.route[0].reason == "repeated"
+
+    def test_an_unusable_answer_is_repaired_on_the_same_model(self) -> None:
+        result, fakes, _ = run_chain(
+            {"first": ["I cannot help with that.", sql("SELECT count(*) FROM orders")],
+             "second": []}
+        )  # fmt: skip
+        assert result.result is not None
+        assert result.attempts[0].rejection is not None  # no SQL: a parse error, repaired
+        assert fakes["second"].prompts == []
+
+    def test_a_write_stops_and_never_escalates(self) -> None:
+        result, fakes, _ = run_chain({"first": [sql("DELETE FROM orders")], "second": []})
+        assert result.stop_reason == "unsafe"
+        assert fakes["second"].prompts == [] and result.route == ()
+
+    def test_the_last_model_running_out_stops_the_request(self) -> None:
+        result, _, _ = run_chain(
+            {"first": bads("a", 3), "second": bads("b", 3)},
+            config=chain_config(max_model_calls=20),
+        )
+        assert result.stop_reason == "attempt_limit"
+        assert len(result.attempts) == 6
+
+    def test_a_rate_limit_moves_on_without_using_an_attempt(self) -> None:
+        result, _, audit = run_chain(
+            {"first": [ProviderRateLimited("429")], "second": [sql("SELECT count(*) FROM orders")]}
+        )
+        assert result.result is not None and len(result.attempts) == 1
+        assert result.route[0].reason == "rate_limited"
+        assert audit.of(LlmCallRecord)[-1].fallback_reason == "first: rate_limited"
+
+    def test_paid_call_limit_stops_the_request(self) -> None:
+        result, fakes, _ = run_chain(
+            {"first": bads("a", 3), "second": bads("b", 2)},
+            config=chain_config(max_paid_calls=1),
+        )
+        assert result.stop_reason == "request_limit"
+        assert "1 paid" in (result.stop_detail or "")
+        assert len(fakes["second"].prompts) == 1
+
+    def test_model_call_limit_stops_the_request(self) -> None:
+        result, _, _ = run_chain({"first": [BAD, sql("SELECT x FROM orders")]},
+                                 config=chain_config(max_model_calls=2))  # fmt: skip
+        assert result.stop_reason == "request_limit"
+        assert len(result.attempts) == 2
+
+    def test_database_unavailable_stops_and_no_other_model_is_tried(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(DSN_ENV, "postgresql://nobody@127.0.0.1:1/none")
+        with pytest.raises(DatabaseUnavailable):
+            run_chain({"first": [sql("SELECT 1")], "second": [sql("SELECT 1")]})
+
+
+def test_evaluation_profile_is_one_model() -> None:
+    config = chain_config()
+    from sqlwarden.evaluation.runner import agent_answers
+
+    with pytest.raises(ValueError, match="one model"):
+        agent_answers(config, FakeProvider([], "first"), RecordingAudit(), {}, AgentSettings())

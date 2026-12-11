@@ -21,14 +21,21 @@ from sqlwarden.evaluation.runner import (
     RunStopped,
     agent_answers,
     baseline_answers,
+    chain_answers,
     evaluate,
     load_records,
     prepare_run,
 )
 from sqlwarden.evaluation.summary import summarize
 from sqlwarden.executor import connect
-from sqlwarden.providers.base import ProviderConfigError, ProviderError, ProviderUnavailable
+from sqlwarden.providers.base import (
+    ProviderConfigError,
+    ProviderError,
+    ProviderRateLimited,
+    ProviderUnavailable,
+)
 from sqlwarden.providers.fake import FakeProvider
+from sqlwarden.router import Router
 from tests.audit_fakes import RecordingAudit
 from tests.conftest import TEST_SCHEMA
 
@@ -356,3 +363,48 @@ def test_agent_records_every_call_and_attempt(gold: psycopg.Connection, tmp_path
     assert (first["linked_tables"], first["widened_at"]) == (["orders"], 2)
     assert first["sql_from_model"] == "SELECT count(*) FROM orders"  # the final attempt
     assert second["outcome"] == "correct" and second["attempts_used"] == 1
+
+
+def test_summary_of_a_chain_run() -> None:
+    # M5: which model answered each question, and how the requests moved along the chain.
+    def rec(qid: int, model: str, route: list[dict[str, str]]) -> dict[str, Any]:
+        return {
+            "question_id": qid, "db_id": "a", "difficulty": "simple", "outcome": "correct",
+            "correct": True, "model_id": model, "route": route,
+        }  # fmt: skip
+
+    left = {"model_id": "groq", "action": "left", "reason": "rate_limited", "detail": "429"}
+    skip = {"model_id": "groq", "action": "skipped", "reason": "cool_down", "detail": ""}
+    up = {"model_id": "gemini", "action": "escalated", "reason": "attempt_limit", "detail": ""}
+    records = [rec(1, "groq", []), rec(2, "gemini", [left]), rec(3, "local", [skip, up])]
+    summary = summarize(records, [1, 2, 3])
+    assert summary["answered_by"] == {"groq": 1, "gemini": 1, "local": 1}
+    assert summary["route"] == {
+        "groq left rate_limited": 1, "groq skipped cool_down": 1,
+        "gemini escalated attempt_limit": 1,
+    }  # fmt: skip
+    assert summary["escalated_questions"] == 1
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("env")
+def test_chain_records_the_route(gold: psycopg.Connection, tmp_path: Path) -> None:
+    from tests.test_agent import chain_config, make_layer
+
+    config = chain_config()
+    fakes = {
+        "first": FakeProvider([ProviderRateLimited("429")], "first"),
+        "second": FakeProvider([fenced("SELECT count(*) FROM orders")], "second"),
+    }
+    count = f"SELECT count(*) FROM {TEST_SCHEMA}.orders"
+    answers = chain_answers(
+        config, Router(config, lambda m: fakes[m.id]), RecordingAudit(),
+        {"shop": make_layer()}, AgentSettings(linking=False),
+    )  # fmt: skip
+    records = tmp_path / "records.jsonl"
+    evaluate([BirdQuestion(1, "shop", "how many?", None, count, "simple")], answers, gold, records)
+    (record,) = read_lines(records)
+    assert record["model_id"] == "second"
+    assert [(n["model_id"], n["action"], n["reason"]) for n in record["route"]] == [
+        ("first", "left", "rate_limited")
+    ]

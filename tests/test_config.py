@@ -135,3 +135,69 @@ class TestSemanticAndAgentSettings:
         assert first.config_hash() == second.config_hash()
         changed = load_config(write(tmp_path / "a", VALID + "agent:\n  linking: false\n"))
         assert changed.config_hash() != first.config_hash()
+
+
+HOSTED = """
+  - id: groq-free
+    provider: openai_compatible
+    base_url: https://api.groq.com/openai/v1
+    model: openai/gpt-oss-120b
+    api_key_env: TEST_GROQ_KEY
+    data_use: may_train
+    reasoning_effort: low
+  - id: gemini-paid
+    provider: openai_compatible
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    model: gemini-3.5-flash-lite
+    api_key_env: TEST_GEMINI_KEY
+    data_use: no_training
+    tier: paid
+    temperature: null
+    seed: null
+"""
+
+
+class TestModelsAndRouting:
+    """M5: hosted models through one OpenAI-compatible adapter (ADR 0024), and routing."""
+
+    def config_text(self) -> str:
+        return VALID.replace("chain: [local]", HOSTED + "chain: [groq-free, local, gemini-paid]")
+
+    def test_hosted_models_load(self, tmp_path: Path) -> None:
+        config = load_config(write(tmp_path, self.config_text()))
+        groq = config.model("groq-free")
+        assert groq.provider == "openai_compatible"
+        assert groq.reasoning_effort == "low"
+        assert (groq.temperature, groq.seed) == (0.0, 0)
+        gemini = config.model("gemini-paid")
+        # Some models reject temperature or seed (ADR 0024): null means "not sent".
+        assert (gemini.temperature, gemini.seed) == (None, None)
+        assert config.chain == ("groq-free", "local", "gemini-paid")
+
+    def test_api_key_comes_from_the_environment(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        groq = load_config(write(tmp_path, self.config_text())).model("groq-free")
+        monkeypatch.delenv("TEST_GROQ_KEY", raising=False)
+        assert groq.api_key() is None
+        monkeypatch.setenv("TEST_GROQ_KEY", "secret")
+        assert groq.api_key() == "secret"
+        assert "secret" not in load_config(write(tmp_path, self.config_text())).config_hash()
+
+    def test_unknown_reasoning_effort(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError, match="reasoning_effort"):
+            load_config(write(tmp_path, self.config_text().replace("effort: low", "effort: max")))
+
+    def test_routing_defaults(self, tmp_path: Path) -> None:
+        routing = load_config(write(tmp_path, VALID)).routing
+        assert routing.max_model_calls == 8
+        assert routing.max_paid_calls == 3
+        assert routing.deadline_seconds == 300
+        assert routing.cool_down_seconds == 60
+
+    def test_routing_limits_are_bounded(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError, match="max_model_calls"):
+            load_config(write(tmp_path, VALID + "routing:\n  max_model_calls: 0\n"))
+        text = VALID + "routing:\n  deadline_seconds: null\n  max_paid_calls: 0\n"
+        routing = load_config(write(tmp_path, text)).routing
+        assert (routing.deadline_seconds, routing.max_paid_calls) == (None, 0)

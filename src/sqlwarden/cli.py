@@ -5,12 +5,17 @@
   writes the overrides starter only if there is none, so hand edits are never lost.
   When samples are allowed it also writes the value index (ADR 0019), from the same
   columns; when they are not, it removes an old index.
-- `ask` answers with the agent (link, generate, repair; ADR 0005). Before the request,
-  the semantic files are checked against the configuration and the database.
+- `ask` answers with the agent (link, generate, repair; ADR 0005) on the configured
+  model chain (design 5): the data policy removes the models the source may not use
+  before any call, and every move along the chain is printed with its reason, so a
+  fallback is never silent. Before the request, the semantic files are checked against
+  the configuration and the database.
 
 The other commands of the design (`role-sql`, `doctor`) arrive in later milestones.
 Exit codes: 0 rows returned, 1 the query was rejected or failed, 2 the request could
-not be made (configuration, semantic files, model, database or audit log unavailable).
+not be made (configuration, semantic files, no allowed or no remaining model, database
+or audit log unavailable). A request that reaches its call, paid-call or time limit
+returns 1, like a failed query.
 """
 
 import argparse
@@ -27,6 +32,7 @@ from sqlwarden.config import Config, ConfigError, ModelConfig, load_config
 from sqlwarden.executor import DatabaseUnavailable, connect
 from sqlwarden.providers import create_provider
 from sqlwarden.providers.base import Provider, ProviderError
+from sqlwarden.router import Router
 from sqlwarden.safety.pipeline import Attempt
 from sqlwarden.semantic import (
     build_values,
@@ -109,13 +115,15 @@ def _ask(
     config: Config, args: argparse.Namespace, provider_factory: Callable[[ModelConfig], Provider]
 ) -> int:
     source = config.data_source(args.source)
-    check_source_allowed(source)
-    provider = provider_factory(config.model(config.chain[0]))
+    check_source_allowed(config, source)
+    router = Router(config, provider_factory)
     with PostgresAuditLog(config.audit.dsn()) as audit:
-        layer = load_layer(config.semantic_dir, source, config.samples_allowed(source))
+        layer = load_layer(
+            config.semantic_dir, source, config.samples_allowed(source), config.agent.values
+        )
         with connect(source.dsn()) as conn:
             check_catalog(conn, layer)
-        result = answer(config, source.name, args.question, provider, audit, layer, args.evidence)
+        result = answer(config, source.name, args.question, router, audit, layer, args.evidence)
     _print_answer(result)
     return 0 if result.result is not None else 1
 
@@ -123,6 +131,10 @@ def _ask(
 def _print_answer(r: Answer) -> None:
     print(f"request: {r.request_id}")
     print(f"model: {r.model_id}")
+    for note in r.route:
+        detail = note.detail.removeprefix(f"{note.model_id}: ")
+        reason = f"{note.reason}: {detail}" if detail else note.reason
+        print(f"  {note.model_id} {note.action} ({reason})")
     if r.linking is not None:
         if r.linking.fallback:
             print(f"linking: fell back to the whole schema ({r.linking.fallback})")
@@ -164,6 +176,7 @@ def _print_stop(r: Answer) -> None:
         "not_repairable": "not repaired",
         "attempt_limit": f"stopped after {len(r.attempts)} attempts",
         "repeated": "stopped: the model repeated its previous SQL",
+        "request_limit": f"stopped by a per-request limit: {r.stop_detail}",
     }
     if r.stop_reason in messages:
         print(messages[r.stop_reason])

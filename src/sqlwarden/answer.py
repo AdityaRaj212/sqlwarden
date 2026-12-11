@@ -14,30 +14,43 @@ from uuid import UUID, uuid4
 from sqlwarden.audit import AuditLog, LlmCallRecord
 from sqlwarden.config import Config, DataSourceConfig
 from sqlwarden.executor import QueryFailure, QueryResult
-from sqlwarden.providers.base import Completion, Provider, ProviderError, ProviderUnavailable
+from sqlwarden.providers.base import (
+    Completion,
+    Provider,
+    ProviderError,
+    ProviderRateLimited,
+    ProviderUnavailable,
+)
 from sqlwarden.safety.allowlist import Rejected
 from sqlwarden.safety.pipeline import Attempt
 
 type Purpose = Literal["link", "generate", "repair"]
 # Why the agent stopped without rows (None: it has rows, or it is the baseline's only try).
 type StopReason = Literal[
-    "unsafe", "not_repairable", "attempt_limit", "repeated", "context_too_large"
+    "unsafe",
+    "not_repairable",
+    "attempt_limit",
+    "repeated",
+    "context_too_large",
+    "request_limit",
 ]
 
 
 class SourceNotAllowed(Exception):
-    """The data source may not be used yet."""
+    """No model in the chain may receive this data source's content (design 5.2)."""
 
 
-def check_source_allowed(source: DataSourceConfig) -> None:
-    """Until M5 enforces the data policy, only public sources are accepted (docs/plan.md).
+def check_source_allowed(config: Config, source: DataSourceConfig) -> None:
+    """A source with no allowed model is disabled: it fails before anything connects.
 
-    Checked before anything connects or any prompt is built.
+    For example a private source whose chain has only `may_train` models, without the
+    `allow_may_train` opt-in (ADR 0011).
     """
-    if source.data_policy != "public":
+    if not config.allowed_models(source):
         raise SourceNotAllowed(
-            f"data source {source.name!r} is {source.data_policy}; until the data policy "
-            "is enforced (milestone M5) only public data sources are accepted"
+            f"data source {source.name!r} is {source.data_policy} and its data policy "
+            "allows no model in the chain: add a local or no_training model, or opt in "
+            "with allow_may_train"
         )
 
 
@@ -51,6 +64,16 @@ class ModelCall:
     output_tokens: int | None
     duration_ms: int
     output_truncated: bool
+
+
+@dataclass(frozen=True)
+class RouteNote:
+    """Why the request moved along the model chain (sqlwarden.router)."""
+
+    model_id: str
+    action: str  # skipped, retried, left, escalated
+    reason: str  # cool_down, rate_limited, unavailable, error, attempt_limit, repeated
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -73,6 +96,7 @@ class Answer:
     matched_values: tuple[str, ...] = ()  # "table.column: value" shown to the model (ADR 0019)
     stop_reason: StopReason | None = None
     stop_detail: str | None = None
+    route: tuple[RouteNote, ...] = ()  # skips, retries, moves and escalations (design 5.3)
 
     @property
     def final(self) -> Attempt | None:
@@ -132,19 +156,28 @@ def call_model(
     purpose: Purpose,
     audit: AuditLog,
     request_id: UUID,
+    fallback_reason: str | None = None,
 ) -> tuple[Completion, ModelCall, UUID]:
-    """One model call, recorded in the audit log whether it succeeds or not."""
+    """One model call, recorded in the audit log whether it succeeds or not.
+
+    `fallback_reason` says why this model, if the chain moved past an earlier one.
+    """
     tier = next((m.tier for m in config.models if m.id == provider.model_id), "unknown")
     step_id = uuid4()
     start = time.perf_counter()
     try:
         completion = provider.complete(prompt)
     except ProviderError as exc:
-        outcome = "unavailable" if isinstance(exc, ProviderUnavailable) else "error"
+        if isinstance(exc, ProviderRateLimited):
+            outcome = "rate_limited"
+        elif isinstance(exc, ProviderUnavailable):
+            outcome = "unavailable"
+        else:
+            outcome = "error"
         audit.write(
             LlmCallRecord(
                 request_id, step_id, purpose, provider.model_id, tier, outcome,
-                duration_ms=_ms(start),
+                fallback_reason=fallback_reason, duration_ms=_ms(start),
             )
         )  # fmt: skip
         raise
@@ -157,6 +190,7 @@ def call_model(
             completion.model_id,
             tier,
             "ok",
+            fallback_reason=fallback_reason,
             input_tokens=completion.input_tokens,
             output_tokens=completion.output_tokens,
             duration_ms=duration,

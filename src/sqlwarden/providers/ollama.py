@@ -30,18 +30,17 @@ class OllamaProvider:
 
     def complete(self, prompt: str) -> Completion:
         c = self._config
-        body = {
+        body: dict[str, Any] = {
             "model": c.model,
             "messages": [{"role": "user", "content": prompt}],
             "stream": False,
             "truncate": False,
-            "options": {
-                "num_ctx": c.context_tokens,
-                "num_predict": c.max_output_tokens,
-                "temperature": c.temperature,
-                "seed": c.seed,
-            },
+            "options": {"num_ctx": c.context_tokens, "num_predict": c.max_output_tokens},
         }
+        if c.temperature is not None:
+            body["options"]["temperature"] = c.temperature
+        if c.seed is not None:
+            body["options"]["seed"] = c.seed
         url = c.base_url.rstrip("/") + "/api/chat"
         try:
             response = self._client.post(url, json=body, timeout=c.timeout_seconds)

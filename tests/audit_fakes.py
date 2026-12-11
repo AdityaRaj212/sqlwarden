@@ -17,3 +17,6 @@ class RecordingAudit:
     @property
     def events(self) -> list[EventRecord]:
         return [r for r in self.records if isinstance(r, EventRecord)]
+
+    def of[R](self, kind: type[R]) -> list[R]:
+        return [r for r in self.records if isinstance(r, kind)]

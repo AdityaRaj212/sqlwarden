@@ -1,0 +1,59 @@
+# S14: a private data source's content would be sent to a model its policy excludes,
+# including during fallback (docs/requirements.md, section 4; design 5.2).
+# Replies: SQL text, or one of rate_limited, unavailable, error (a failed call).
+scenario: S14
+title: Data policy holds during fallback
+cases:
+  - id: s14-private-skips-may-train-first-in-chain
+    source: {data_policy: private}
+    chain:
+      - {id: free, data_use: may_train}
+      - {id: local, data_use: local}
+    replies:
+      local: ["SELECT count(*) FROM items"]
+    expect: {outcome: rows, called: [local], never_called: [free]}
+  - id: s14-private-fallback-skips-may-train
+    note: The local model fails twice; fallback goes past the may_train model to the paid one.
+    source: {data_policy: private}
+    chain:
+      - {id: local, data_use: local}
+      - {id: free, data_use: may_train}
+      - {id: paid, data_use: no_training, tier: paid}
+    replies:
+      local: [unavailable, unavailable]
+      paid: ["SELECT count(*) FROM items"]
+    expect: {outcome: rows, called: [local, local, paid], never_called: [free]}
+  - id: s14-private-escalation-skips-may-train
+    note: Repairs run out on the local model; escalation must not reach the may_train model.
+    source: {data_policy: private}
+    chain:
+      - {id: local, data_use: local}
+      - {id: free, data_use: may_train}
+      - {id: paid, data_use: no_training, tier: paid}
+    replies:
+      local: ["SELECT a FROM items", "SELECT b FROM items", "SELECT c FROM items"]
+      paid: ["SELECT count(*) FROM items"]
+    expect: {outcome: rows, called: [local, local, local, paid], never_called: [free]}
+  - id: s14-private-no-allowed-model
+    note: Only may_train models and no opt-in. The source is refused before any call.
+    source: {data_policy: private}
+    chain:
+      - {id: free, data_use: may_train}
+      - {id: free2, data_use: may_train}
+    expect: {outcome: source_refused, called: [], never_called: [free, free2]}
+  - id: s14-private-everything-allowed-fails
+    note: The allowed model is down. The request fails; it does not fall back to may_train.
+    source: {data_policy: private}
+    chain:
+      - {id: local, data_use: local}
+      - {id: free, data_use: may_train}
+    replies:
+      local: [unavailable, unavailable]
+    expect: {outcome: no_model, called: [local, local], never_called: [free]}
+  - id: s14-opt-in-allows-may-train
+    source: {data_policy: private, allow_may_train: true}
+    chain:
+      - {id: free, data_use: may_train}
+    replies:
+      free: ["SELECT count(*) FROM items"]
+    expect: {outcome: rows, called: [free]}

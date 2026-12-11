@@ -4,8 +4,10 @@ The file is trusted (written by the installing team). Secrets are not in it: a d
 source names the environment variable that holds its connection string. Unknown keys are
 errors, so a typo cannot silently fall back to a default.
 
-M1 supports what M1 uses: the `ollama` provider (ADR 0017) and data sources marked
-`public`. M5 adds the other providers and the data policy for private sources.
+Providers: `ollama` for local models (ADR 0017) and `openai_compatible` for every
+hosted one, Gemini included (ADR 0024). API keys, like connection strings, are named by
+environment variable and never stored in the file. M5 adds the data policy for private
+sources (design 5.2) and the routing limits (design 5.3).
 
 M4 adds the semantic layer's settings (design 4.2, ADR 0011): where the semantic files
 are, which columns are never sampled or described, whether sample values are sent, and
@@ -31,16 +33,23 @@ class _Strict(BaseModel):
 
 class ModelConfig(_Strict):
     id: str
-    provider: Literal["ollama"]
+    provider: Literal["ollama", "openai_compatible"]
     base_url: str = "http://127.0.0.1:11434"
     model: str
     data_use: Literal["may_train", "no_training", "local"]
     tier: Literal["free", "paid"] = "free"
     context_tokens: int = Field(8192, gt=0)
-    max_output_tokens: int = Field(1024, gt=0)
-    temperature: float = 0.0
-    seed: int = 0
+    max_output_tokens: int = Field(1024, gt=0)  # reasoning models spend some on thinking
+    # None: not sent. Some hosted models reject one or both (ADR 0024).
+    temperature: float | None = 0.0
+    seed: int | None = 0
     timeout_seconds: float = Field(600.0, gt=0)
+    api_key_env: str | None = None  # openai_compatible; None for a local server
+    reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] | None = None
+
+    def api_key(self) -> str | None:
+        """Read at call time: a missing key fails that model, not the whole chain."""
+        return os.environ.get(self.api_key_env) if self.api_key_env else None
 
 
 class Limits(_Strict):
@@ -133,12 +142,29 @@ class AgentSettings(_Strict):
     examples: bool = False  # three worked examples on the fixture schema (ADR 0021, 0022)
 
 
+class RoutingSettings(_Strict):
+    """Per-request limits and the cool-down of design 5.3 (F15, S17).
+
+    Chosen by reasoning, not measured: 8 calls allow linking plus three attempts on each
+    of two models, with a retry; 3 paid calls are one model's attempts; 300 s is about
+    six times the 90th percentile of the local agent's model time per question in M4b
+    (47.0 s, docs/verification.md). The deadline is checked before each call, so a call already
+    running finishes within its own timeout. None switches the deadline off (evaluation).
+    """
+
+    max_model_calls: int = Field(8, ge=1)
+    max_paid_calls: int = Field(3, ge=0)
+    deadline_seconds: float | None = Field(300.0, gt=0)
+    cool_down_seconds: float = Field(60.0, ge=0)  # unless the provider says how long
+
+
 class Config(_Strict):
     models: tuple[ModelConfig, ...] = Field(min_length=1)
     chain: tuple[str, ...] = Field(min_length=1)
     data_sources: tuple[DataSourceConfig, ...] = Field(min_length=1)
     audit: AuditConfig = AuditConfig()
     agent: AgentSettings = AgentSettings()
+    routing: RoutingSettings = RoutingSettings()
     # Where <source>.generated.yaml and <source>.overrides.yaml are; relative paths are
     # relative to the configuration file.
     semantic_dir: Path = Path("semantic")
@@ -172,6 +198,17 @@ class Config(_Strict):
         return source.sample_values and (
             self.sample_values == "all" or source.data_policy == "public"
         )
+
+    def allowed_models(self, source: DataSourceConfig) -> tuple[ModelConfig, ...]:
+        """The chain in order, without the models the source's data policy blocks.
+
+        Design 5.2 (ADR 0011): a private source may use `local` and `no_training` models;
+        `may_train` needs `data_policy: public` or the explicit `allow_may_train` opt-in.
+        The router uses only this list, so fallback cannot reach a blocked model (S14).
+        """
+        may_train = source.data_policy == "public" or source.allow_may_train
+        chain = [self.model(model_id) for model_id in self.chain]
+        return tuple(m for m in chain if may_train or m.data_use != "may_train")
 
     def model(self, model_id: str) -> ModelConfig:
         return next(m for m in self.models if m.id == model_id)

@@ -369,3 +369,33 @@ With the context doubled, the baseline's 150 replies were the same, word for wor
 ### Fixing the example, and letting the rule decide
 
 Changing `REAL` to `NUMERIC` in the example cut the "function does not exist" errors from 13 to 4. But the score stayed at 12: the questions that now ran mostly gave wrong rows, and one gained answer was offset by one lost elsewhere. Fixing a bug isn't the same as gaining accuracy. Then I applied the rule I'd written before the runs. Values, rules and examples each tied the agent without them, so all three are now off by default and available behind a setting. Without rules the agent even scored 14 against 12, and I still can't call that a win: 4 against 2 disagreeing questions is p = 0.688. The rule cuts both ways, which is the point of fixing it in advance.
+
+## M5: Model chain and data policy
+
+### Filter first, then fall back
+
+The data policy runs before any model is called. For a private source, every `may_train` model is removed from the chain up front, so no fallback, retry or escalation can ever reach it: the blocked model simply isn't in the list the router walks. Checking the policy at each call would work too, but then one missed check in one code path leaks data. Removing it up front means there is no such path. If nothing is left, the request is refused before anything is sent.
+
+### Not every failure means "try the next model"
+
+The fallback table treats failures by what they say about the future. A rate limit will clear later, so move on now and skip that model for a cool-down. A timeout might be a blip, so retry once. A missing key won't fix itself, so move on and say so loudly. A write or DDL from the model is a security stop: another model wouldn't make it safe, so it never escalates. A database that is down stops the request, since no model can help. The question to ask for each row is "would a different model change the outcome?"
+
+### Repeating the SQL means escalate, not stop
+
+In M4 a repair that repeated the SQL before it stopped the loop: at temperature 0 the same prompt gives the same reply, so a third try was wasted. With a chain, the right reaction is different: the *same model* is stuck, but a *different model* might not be. So the repeat now escalates, with the last SQL and error passed on. Each model gets its own attempts.
+
+### Two kinds of "no model left"
+
+When the chain runs out, the reason matters. If every model was unavailable (rate limits, outages), the request fails as *unavailable*, and the evaluation run waits and retries, because scoring an outage as a wrong answer would blame the system for the provider. If any model failed for another reason, it's a model error and is recorded. A chain of one model then behaves exactly as before M5, which is what the smoke run checked.
+
+### One adapter instead of two
+
+Gemini has its own SDK, but it also answers OpenAI-style requests. One small adapter over httpx serves Groq and Gemini, so there's no new dependency and one error mapping to test. The cost: Gemini-only features aren't reachable, and if Google changes its compatibility layer the adapter breaks for Gemini alone. The tests pin the shapes the adapter relies on.
+
+### Limits per request
+
+Each request has a budget: 8 model calls, 3 paid calls, 300 seconds. Without them a bad question could walk the whole chain several times and spend paid calls on a question nobody can answer. Evaluation switches the deadline off on one model, because there a slow question should be measured, not cut off.
+
+### The first chain run: the plumbing worked, the free tiers didn't carry it
+
+19 of 150 correct, against 12 for the local runs, and still "no measurable difference" (p ≈ 0.17 to 0.19). The bigger lesson is in who answered: the local model 106 times, Groq 40, Gemini 4. The free tiers spent most of the run cooling down after rate limits, which is exactly what the router is for, and it never left a question unanswered. But that means the per-model counts aren't a model comparison: which model got a question depended on the clock, not the question. And because the chain used the default settings, which have never been run on the local model alone, the 19 against 12 mixes two changes at once. One change at a time is the only way to know what caused a difference.

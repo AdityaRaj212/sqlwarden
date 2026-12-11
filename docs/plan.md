@@ -1,6 +1,6 @@
 # Build plan
 
-Status: **approved, Phase 2** (2026-12-04). M0 to M4 are complete (see [verification.md](verification.md)). M4b was added and approved on 2026-12-09, with ADRs 0018 to 0020 (0020 superseded by 0021, approved the same day); its runs are reported, the percentage example was fixed by ADR 0022 (2026-12-10), and ADR 0018's rule set the defaults; it awaits the owner's review; M5 has not started. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05.
+Status: **approved, Phase 2** (2026-12-04). M0 to M4b are complete (see [verification.md](verification.md)). M4b was added and approved on 2026-12-09, with ADRs 0018 to 0020 (0020 superseded by 0021, approved the same day), and completed on 2026-12-10 with ADRs 0022 and 0023. M5 started on 2026-12-10 with [ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md); its code is built, and the first chain run (free tiers only) was made on 2026-12-11. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05.
 
 Based on [requirements.md](requirements.md), [design.md](design.md) and the records in [adr/](adr/).
 
@@ -149,7 +149,7 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 
 ## M4b: Measured accuracy work
 
-**Status:** approved (2026-12-09). Tasks 1 to 5 are done and the runs are reported in [verification.md](verification.md#results-on-the-tuning-split-1); the acceptance criteria are met. The owner decided (2026-12-10) to fix the examples' `ROUND` error first ([ADR 0022](adr/0022-percentage-example-casts-to-numeric.md)), rerun the agent and its ablations, and then apply ADR 0018's rule to the defaults. Both are done: `values`, `rules` and `examples` are off by default ([verification.md](verification.md#defaults-set-by-adr-0018s-rule)). Awaiting the owner's review, and a decision on whether the rule also applies to M4's parts.
+**Status:** complete (2026-12-10). Tasks 1 to 5 are done and the runs are reported in [verification.md](verification.md#results-on-the-tuning-split-1); the acceptance criteria are met. The owner decided (2026-12-10) to fix the examples' `ROUND` error first ([ADR 0022](adr/0022-percentage-example-casts-to-numeric.md)), rerun the agent and its ablations, and then apply ADR 0018's rule to the defaults. Both are done: `values`, `rules` and `examples` are off by default ([verification.md](verification.md#defaults-set-by-adr-0018s-rule)). The owner kept M4's parts on, and [ADR 0023](adr/0023-defaults-rule-covers-optional-items-only.md) limits the rule to optional prompt items.
 
 **Goal:** raise the agent's accuracy with general measures, and be able to tell a real difference from chance. M4's agent answered 9 tuning questions correctly against the baseline's 12, and no part showed a measurable gain.
 
@@ -175,6 +175,8 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 
 ## M5: Model chain and data policy
 
+**Status:** in progress (2026-12-11). Built and tested: the OpenAI-compatible adapter, used for Groq and Gemini ([ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md), which replaces the Google Gen AI SDK below), the router, private data sources, the S14, S15 and S17 cases, and `scripts/evaluate.py --chain` for the chain run ([verification.md](verification.md#m5-model-chain-and-data-policy)). The chain run was made on 2026-12-11 with the free tiers and the local model, without the paid model, whose key has no billing yet ([verification.md](verification.md#chain-run-on-the-tuning-split)). Not done: setting the default order. The run doesn't compare the models with each other, so the example configuration keeps ADR 0016's order until the owner decides.
+
 **Goal:** free first, paid or local when needed, never against policy.
 
 **Tasks**
@@ -193,7 +195,7 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 
 **Test plan:** fake adapters that raise rate limits, timeouts, bad output and authentication errors; policy tests over every combination of source policy and `data_use`.
 
-**New dependencies:** Google Gen AI SDK (httpx is already present from M1).
+**New dependencies:** Google Gen AI SDK (httpx is already present from M1). Replaced by [ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md): none; Gemini is called through its OpenAI-compatible endpoint with httpx.
 
 **Needed from the owner:** Groq and Gemini API keys (free tier, and paid for the last model), and confirmation that their current terms have been read.
 

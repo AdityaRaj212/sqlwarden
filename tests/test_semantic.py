@@ -199,6 +199,13 @@ class TestValueIndex:
         with pytest.raises(SemanticError, match=r"values\.json does not exist"):
             load_layer(semantic_dir, source(), samples_allowed=True)
 
+    def test_not_needed_when_matched_values_are_off(self, semantic_dir: Path) -> None:
+        # `values` is off by default since M4b (ADR 0018's rule): the index is not read,
+        # so a source set up before M4b, or without the file, still works.
+        values_path(semantic_dir, "shop").unlink()
+        layer = load_layer(semantic_dir, source(), samples_allowed=True, values=False)
+        assert layer.values == {}
+
     @pytest.mark.parametrize(
         ("text", "message"),
         [

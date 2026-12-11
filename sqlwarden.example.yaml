@@ -1,13 +1,44 @@
-# Example configuration for the local development setup (milestones M1 to M4).
+# Example configuration for the local development setup (milestones M1 to M5).
 # Copy to sqlwarden.yaml (ignored by git) or pass it with --config.
 #
 # Secrets are never in this file: it names the environment variables that hold
-# connection strings. For the roles created by scripts/bird_role.py and
+# connection strings and API keys. For the roles created by scripts/bird_role.py and
 # scripts/audit_setup.py:
 #   export BIRD_READER_DSN=postgresql://bird_reader:bird_reader_dev_only@127.0.0.1:54318/bird
 #   export SQLWARDEN_AUDIT_DSN=postgresql://sqlwarden_audit_writer:sqlwarden_audit_writer_dev_only@127.0.0.1:54318/sqlwarden_audit
+# and, for the hosted models (a model whose key is not set is skipped, and says so):
+#   export GROQ_API_KEY=...        # console.groq.com
+#   export GEMINI_FREE_KEY=...     # a Google AI Studio project without billing
+#   export GEMINI_PAID_KEY=...     # a separate project with billing (ADR 0024)
 
+# The default chain of ADR 0016: free hosted models first, then the local model, then
+# one cheap paid model. Hosted models are reached through one OpenAI-compatible adapter
+# (ADR 0024). Their free tiers may use prompts for training (data_use: may_train), so
+# a private data source skips them unless it opts in (design 5.2). Model IDs, limits and
+# terms change: check them before use. The order is set from M5's chain run.
 models:
+  - id: groq-free
+    provider: openai_compatible
+    base_url: https://api.groq.com/openai/v1
+    model: openai/gpt-oss-120b
+    api_key_env: GROQ_API_KEY
+    data_use: may_train             # not retained by default; training not addressed
+    tier: free
+    context_tokens: 8000            # the free plan's 8,000 tokens per minute: prompt and
+    max_output_tokens: 2048         # reply must fit in one minute's allowance
+    reasoning_effort: low           # its reasoning counts as output
+  - id: gemini-free
+    provider: openai_compatible
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    model: gemini-3.8-flash
+    api_key_env: GEMINI_FREE_KEY
+    data_use: may_train             # free tier: "used to improve our products"
+    tier: free
+    context_tokens: 32768
+    max_output_tokens: 4096         # thinking cannot be turned off for Gemini 3
+    reasoning_effort: low
+    temperature: null               # ignored by Gemini 3.6 and later, and to be refused
+    seed: null
   - id: local
     provider: ollama                # native API, ADR 0017
     base_url: http://127.0.0.1:11434
@@ -18,8 +49,27 @@ models:
     max_output_tokens: 1024
     temperature: 0
     seed: 0
+  - id: gemini-paid
+    provider: openai_compatible
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    model: gemini-3.5-flash-lite
+    api_key_env: GEMINI_PAID_KEY
+    data_use: no_training           # paid tier: not used to improve Google's products
+    tier: paid
+    context_tokens: 32768
+    max_output_tokens: 4096
+    reasoning_effort: low
+    temperature: null
+    seed: null
 
-chain: [local]
+chain: [groq-free, gemini-free, local, gemini-paid]
+
+# Per-request limits and the cool-down (design 5.3, S17). These are the defaults.
+routing:
+  max_model_calls: 8                # every call counts, a failed one too
+  max_paid_calls: 3
+  deadline_seconds: 300             # checked before each call
+  cool_down_seconds: 60             # after a rate limit, unless the provider says how long
 
 data_sources:
   # One BIRD Mini-Dev database. Its tables share the "bird" database with the other

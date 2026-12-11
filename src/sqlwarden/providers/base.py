@@ -26,8 +26,16 @@ class ProviderUnavailable(ProviderError):
     """Timeout, connection failure, rate limit or server error: try again later or elsewhere."""
 
 
+class ProviderRateLimited(ProviderUnavailable):
+    """A rate limit or an exhausted quota: skip this model for a cool-down (design 5.3)."""
+
+    def __init__(self, message: str, retry_after_seconds: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds  # from the provider, when it says
+
+
 class ProviderConfigError(ProviderError):
-    """Wrong model name, prompt too long for the configured context, or similar."""
+    """Wrong model name or key, billing, a prompt too long for the model, or similar."""
 
 
 class Provider(Protocol):

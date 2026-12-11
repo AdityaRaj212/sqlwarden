@@ -13,7 +13,7 @@ DSN_ENV = "SQLWARDEN_TEST_READER_DSN"
 AUDIT_ENV = "SQLWARDEN_TEST_AUDIT_DSN"
 
 
-def write_config(tmp_path: Path, policy: str = "public") -> Path:
+def write_config(tmp_path: Path, policy: str = "public", data_use: str = "local") -> Path:
     path = tmp_path / "sqlwarden.yaml"
     path.write_text(
         f"""
@@ -21,7 +21,7 @@ models:
   - id: local
     provider: ollama
     model: m
-    data_use: local
+    data_use: {data_use}
 chain: [local]
 data_sources:
   - name: test
@@ -125,10 +125,13 @@ def test_ask_needs_the_semantic_files(tmp_path: Path, capsys: pytest.CaptureFixt
 
 @pytest.mark.db
 @pytest.mark.usefixtures("envs")
-def test_private_source_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    argv = ["ask", "test", "q", "--config", str(write_config(tmp_path, policy="private"))]
+def test_private_source_without_an_allowed_model_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = write_config(tmp_path, policy="private", data_use="may_train")
+    argv = ["ask", "test", "q", "--config", str(config)]
     assert main(argv, provider_factory=fake("SELECT 1")) == 2
-    assert "only public data sources" in capsys.readouterr().err
+    assert "data policy" in capsys.readouterr().err
 
 
 def test_missing_config_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

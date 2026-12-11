@@ -5,6 +5,9 @@ whether that is every question of the run. Token counts and times are what the m
 server and our own clock reported, nothing estimated; per question they are totals over
 its model calls. Failure categories are sqlwarden.evaluation.failures's rules.
 
+`answered_by` counts the model whose reply was final, and `route` every move along the
+model chain (M5): for a chain of one both are trivial.
+
 `chars_per_token` is prompt characters over the input tokens the server counted, per
 call: the agent's size budget assumes it stays above agent.CHARS_PER_TOKEN.
 """
@@ -53,6 +56,15 @@ def summarize(records: Iterable[Mapping[str, Any]], question_ids: Sequence[int])
         "input_tokens": _spread(r.get("input_tokens") for r in finished),
         "output_tokens": _spread(r.get("output_tokens") for r in finished),
         "model_ms": _spread(r.get("model_ms") for r in finished),
+        "answered_by": _counts(r.get("model_id") for r in finished),
+        "route": _counts(
+            f"{n['model_id']} {n['action']} {n['reason']}"
+            for r in finished
+            for n in r.get("route") or ()
+        ),
+        "escalated_questions": sum(
+            any(n["action"] == "escalated" for n in r.get("route") or ()) for r in finished
+        ),
         "chars_per_token": _spread(
             round(c["prompt_chars"] / c["input_tokens"], 2)
             for r in finished

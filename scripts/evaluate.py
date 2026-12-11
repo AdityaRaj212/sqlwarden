@@ -5,6 +5,10 @@
 - Agent (ADR 0005, 0012, 0019, 0021, 0022): the semantic layer of data/bird/semantic/
   (scripts/bird_semantic.py) with its value index, schema linking, repair, PostgreSQL
   rules and fixed examples. `--ablation` switches one part off.
+- Chain (M5, ADR 0010, 0011, 0024): `--chain CONFIG.yaml` runs the agent as served, on
+  that file's model chain, routing limits and agent settings, so the run shows which
+  models answered and why requests moved along the chain. Hosted models cannot be
+  pinned to a digest the way the local model is; their names and settings are recorded.
 
 Every question goes through the same code as `sqlwarden ask` and the full safety
 pipeline, with the evaluation limits for predictions (sqlwarden.evaluation.scorer), and
@@ -25,8 +29,9 @@ run must have the same identity, so changing code or settings needs a new run ID
 
 Usage: uv run python scripts/evaluate.py --harness agent [--ablation no-linking]
            [--run-id agent-tuning] [--questions 3,105]
+       uv run python scripts/evaluate.py --harness agent --chain sqlwarden.yaml
 Needs BIRD_READER_DSN and SQLWARDEN_AUDIT_DSN (see sqlwarden.example.yaml), and Ollama
-serving the pinned model.
+serving the pinned model. A chain run also needs the API keys its models name.
 """
 
 import argparse
@@ -45,7 +50,15 @@ from bird_fetch import HF_REVISION, sha256_of
 from sqlwarden import agent, context, prompt
 from sqlwarden.audit import AuditUnavailable, PostgresAuditLog
 from sqlwarden.catalog import SchemaError
-from sqlwarden.config import AgentSettings, Config, ConfigError, DataSourceConfig, ModelConfig
+from sqlwarden.config import (
+    AgentSettings,
+    Config,
+    ConfigError,
+    DataSourceConfig,
+    ModelConfig,
+    RoutingSettings,
+    load_config,
+)
 from sqlwarden.evaluation.dataset import load_questions, tables_from_schema_map
 from sqlwarden.evaluation.runner import (
     AnswerFn,
@@ -53,6 +66,7 @@ from sqlwarden.evaluation.runner import (
     RunStopped,
     agent_answers,
     baseline_answers,
+    chain_answers,
     evaluate,
     load_records,
     prepare_run,
@@ -60,8 +74,10 @@ from sqlwarden.evaluation.runner import (
 from sqlwarden.evaluation.scorer import GOLD_LIMITS, PREDICTION_LIMITS
 from sqlwarden.evaluation.summary import summarize
 from sqlwarden.executor import DatabaseUnavailable, connect
+from sqlwarden.providers import create_provider
 from sqlwarden.providers.base import ProviderError
 from sqlwarden.providers.ollama import OllamaProvider
+from sqlwarden.router import Router
 from sqlwarden.semantic import SemanticLayer, check_catalog, files_sha256, load_layer
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -88,6 +104,9 @@ MODEL = ModelConfig(
     seed=0,
     timeout_seconds=600.0,
 )
+# One pinned model and no deadline: a slow question is measured, not cut off. The other
+# limits never bind with one model (linking plus three attempts and a retry: 8 calls).
+EVAL_ROUTING = RoutingSettings(deadline_seconds=None)
 PINNED_DIGEST = "dae161e27b0e90dd1856c8bb3209201fd6736d8eb66298e75ed87571486f4364"
 
 # The agent with every part on, written out so that a change of the library's defaults
@@ -126,7 +145,21 @@ def bird_config(tables: dict[str, tuple[str, ...]]) -> Config:
         for db_id, db_tables in sorted(tables.items())
     )
     return Config(
-        models=(MODEL,), chain=(MODEL.id,), data_sources=sources, semantic_dir=SEMANTIC_DIR
+        models=(MODEL,), chain=(MODEL.id,), data_sources=sources, semantic_dir=SEMANTIC_DIR,
+        routing=EVAL_ROUTING,
+    )  # fmt: skip
+
+
+def chain_bird_config(bird: Config, chain_file: Config) -> Config:
+    """The BIRD sources with a served configuration's models, chain, routing and agent
+    settings. BIRD sources are public, so every model in the chain may answer them."""
+    return bird.model_copy(
+        update={
+            "models": chain_file.models,
+            "chain": chain_file.chain,
+            "routing": chain_file.routing,
+            "agent": chain_file.agent,
+        }
     )
 
 
@@ -160,7 +193,23 @@ def git(*args: str) -> str:
     ).stdout.strip()
 
 
-def harness_identity(harness: str, ablation: str, config: Config) -> dict[str, Any]:
+def harness_identity(
+    harness: str, ablation: str, config: Config, chained: bool = False
+) -> dict[str, Any]:
+    if chained:
+        return {
+            "harness": "agent on a model chain, as served (M5, ADR 0010, 0011, 0024)",
+            "chain": list(config.chain),
+            "models": [m.model_dump() for m in config.models if m.id in config.chain],
+            "routing": config.routing.model_dump(),
+            "agent_settings": config.agent.model_dump(),
+            "prompt_template_sha256": context.template_sha256(),
+            "chars_per_token": agent.CHARS_PER_TOKEN,
+            "budget_chars": {m.id: agent.budget_chars(m) for m in config.models},
+            "semantic_files_sha256": {
+                s.name: files_sha256(config.semantic_dir, s.name) for s in config.data_sources
+            },
+        }
     if harness == "baseline":
         return {
             "harness": "baseline: plain schema, one call, no repair (ADR 0013)",
@@ -184,7 +233,7 @@ def harness_identity(harness: str, ablation: str, config: Config) -> dict[str, A
 
 
 def run_identity(
-    question_ids: list[int], config: Config, model: dict[str, str], harness: dict[str, Any]
+    question_ids: list[int], config: Config, model: dict[str, Any], harness: dict[str, Any]
 ) -> dict[str, Any]:
     return {
         **harness,
@@ -196,7 +245,7 @@ def run_identity(
             "schema_map_sha256": sha256_of(SCHEMA_MAP),
             "split_sha256": sha256_of(SPLIT),
         },
-        "model": MODEL.model_dump() | model,
+        "model": model,
         "prediction_limits": PREDICTION_LIMITS.model_dump(),
         "gold_limits": GOLD_LIMITS.model_dump(),
         "config_hash": config.config_hash(),
@@ -207,6 +256,20 @@ def run_identity(
             "psycopg": version("psycopg"),
         },
     }
+
+
+def chain_identity(config: Config) -> dict[str, Any]:
+    """What answers in a chain run. Every local (Ollama) model's identity is recorded, and
+    the pinned model's digest is checked; hosted models report no digest."""
+    identity: dict[str, Any] = {}
+    for model in config.models:
+        if model.id not in config.chain or model.provider != "ollama":
+            continue
+        found = OllamaProvider(model).identity()
+        if model.model == MODEL.model and found["digest"] != PINNED_DIGEST:
+            raise ConfigError(f"{model.model} has digest {found['digest']}, pinned {PINNED_DIGEST}")
+        identity[model.id] = found
+    return identity
 
 
 def progress(total: int, already: int) -> Any:
@@ -228,14 +291,19 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--harness", choices=("baseline", "agent"), required=True)
     parser.add_argument("--ablation", choices=tuple(ABLATIONS), default="none")
+    parser.add_argument("--chain", type=Path, help="a sqlwarden YAML file: run its chain")
     parser.add_argument("--run-id", help="default: <harness>[-<ablation>]-tuning")
     parser.add_argument("--questions", help="comma-separated tuning question IDs")
     args = parser.parse_args()
     if args.harness == "baseline" and args.ablation != "none":
         sys.exit("--ablation applies to the agent only")
+    if args.chain and (args.harness != "agent" or args.ablation != "none"):
+        sys.exit("--chain runs the agent as served: no baseline, no ablation")
     run_id = args.run_id or "-".join(
         [args.harness] + ([args.ablation] if args.ablation != "none" else []) + ["tuning"]
     )
+    if args.chain and not args.run_id:
+        run_id = "chain-tuning"
 
     tuning = sorted(json.loads(SPLIT.read_text())["tuning"])
     ids = tuning
@@ -247,12 +315,18 @@ def main() -> None:
     config = bird_config(bird_tables())
     provider = OllamaProvider(MODEL)
     try:
-        model = provider.identity()
+        if args.chain:
+            config = chain_bird_config(config, load_config(args.chain))
+            model = {"local_models": chain_identity(config)}
+        else:
+            found = provider.identity()
+            if found["digest"] != PINNED_DIGEST:
+                pinned = f"pinned {PINNED_DIGEST}"
+                sys.exit(f"error: {MODEL.model} has digest {found['digest']}, {pinned}")
+            model = MODEL.model_dump() | found
         layers = load_bird_layers(config) if args.harness == "agent" else {}
     except (ProviderError, SchemaError, ConfigError, DatabaseUnavailable) as exc:
         sys.exit(f"error: {exc}")
-    if model["digest"] != PINNED_DIGEST:
-        sys.exit(f"error: {MODEL.model} has digest {model['digest']}, pinned {PINNED_DIGEST}")
 
     run_dir = RUNS / run_id
     records_path = run_dir / "records.jsonl"
@@ -262,7 +336,7 @@ def main() -> None:
         "git_dirty": bool(git("status", "--porcelain")),
     }
     identity = run_identity(
-        ids, config, model, harness_identity(args.harness, args.ablation, config)
+        ids, config, model, harness_identity(args.harness, args.ablation, config, bool(args.chain))
     )
     stopped: str | None = None
     try:
@@ -271,7 +345,10 @@ def main() -> None:
         gold_dsn = config.data_sources[0].dsn()
         with PostgresAuditLog(config.audit.dsn()) as audit, connect(gold_dsn) as gold_conn:
             answers: AnswerFn
-            if args.harness == "baseline":
+            if args.chain:
+                router = Router(config, create_provider)
+                answers = chain_answers(config, router, audit, layers, config.agent)
+            elif args.harness == "baseline":
                 answers = baseline_answers(config, provider, audit)
             else:
                 answers = agent_answers(config, provider, audit, layers, ABLATIONS[args.ablation])

@@ -5,7 +5,11 @@
 2. The model writes SQL from the context of those tables (sqlwarden.context).
 3. The SQL runs through `run_query` (sqlwarden.tool), so through every safety layer.
 4. On a failure that a better query can fix, the next prompt shows the SQL and what was
-   wrong, up to `max_attempts` attempts in all (F3).
+   wrong, up to `max_attempts` attempts per model (F3).
+5. When a model's attempts run out, or it repeats its SQL, the request escalates to the
+   next model of the chain (sqlwarden.router), which gets the same feedback: the last SQL
+   and what was wrong with it (design 5.3). With a chain of one model this is where the
+   request stops, as before M5.
 
 What is repaired and what stops the request (ADR 0005, design 4.1):
 
@@ -16,8 +20,12 @@ What is repaired and what stops the request (ADR 0005, design 4.1):
 | database error, cost limit, timeout                      | repair                     |
 | write, DDL, multiple statements, anything not a query    | stop at once ("unsafe")    |
 | result too large                                         | stop ("not_repairable")    |
-| the same SQL as the attempt before                       | stop ("repeated")          |
-| model or database unavailable                            | raised to the caller       |
+| the same SQL as the attempt before                       | escalate, or stop ("repeated") |
+| this model's `max_attempts` used                         | escalate, or stop ("attempt_limit") |
+| a per-request limit of `routing` (S17)                   | stop ("request_limit")     |
+| no model left, or the database unavailable               | raised to the caller       |
+
+A security stop never escalates: another model would only give an attacker another try.
 
 "Anything not a query" stops too: the allowlist reports a DELETE or DROP at the top of
 the tree as `not_a_query`, and telling it apart from EXPLAIN or SET is not worth a rule.
@@ -50,12 +58,12 @@ from sqlwarden.answer import (
     ModelCall,
     Purpose,
     StopReason,
-    call_model,
     check_source_allowed,
 )
 from sqlwarden.audit import AuditLog, EventRecord, RequestRecord
 from sqlwarden.config import AgentSettings, Config, ModelConfig
 from sqlwarden.context import (
+    Context,
     ContextTooLarge,
     Feedback,
     build_context,
@@ -64,7 +72,7 @@ from sqlwarden.context import (
 )
 from sqlwarden.linker import link
 from sqlwarden.prompt import extract_sql
-from sqlwarden.providers.base import Provider
+from sqlwarden.router import RequestLimitReached, Router
 from sqlwarden.safety.pipeline import Attempt
 from sqlwarden.schema_info import quote_name
 from sqlwarden.semantic import SemanticLayer
@@ -90,7 +98,7 @@ def answer(
     config: Config,
     source_name: str,
     question: str,
-    provider: Provider,
+    router: Router,
     audit: AuditLog,
     layer: SemanticLayer,
     evidence: str | None = None,
@@ -99,81 +107,103 @@ def answer(
 ) -> Answer:
     settings = settings or config.agent
     source = config.data_source(source_name)
-    check_source_allowed(source)
+    check_source_allowed(config, source)
     if layer.source != source.name:
         raise ValueError(f"semantic layer of {layer.source!r} given for {source.name!r}")
-    budget = budget_chars(config.model(provider.model_id))
     request_id = uuid4()
     audit.write(RequestRecord(request_id, entry_point, source.name, question, config.config_hash()))
+    route = router.start(source, audit, request_id)
 
     calls: list[ModelCall] = []
-    every_table = tuple(layer.tables)
-    tables = every_table
-    linking: Linking | None = None
-    if settings.linking:
-        prompt = render(build_link_context(layer, question, evidence))
-        completion, call, step_id = call_model(config, provider, prompt, "link", audit, request_id)
-        calls.append(call)
-        result = link(completion.text, layer)
-        linking = Linking(result.tables, result.chosen, result.added, result.fallback)
-        tables = result.tables
-        detail = f"tables: {', '.join(result.tables)}"
-        if result.added:
-            detail += f"; added through keys: {', '.join(result.added)}"
-        audit.write(
-            EventRecord(
-                request_id, uuid4(), attempt=0, stage="link",
-                decision="fallback" if result.fallback else "linked",
-                reason=result.fallback, detail=detail, parent_step_id=step_id,
-            )
-        )  # fmt: skip
-
     attempts: list[Attempt] = []
     dropped: list[str] = []
     matched: list[str] = []
-    feedback: Feedback | None = None
-    widened_at: int | None = None
     stop: StopReason | None = None
     stop_detail: str | None = None
-    with open_query_tool(source, audit, request_id) as tool:
-        for number in range(1, settings.max_attempts + 1):
-            try:
-                context = build_context(
-                    layer, tables, question, evidence,
-                    semantic=settings.semantic, feedback=feedback, budget_chars=budget,
-                    rules=settings.rules, examples=settings.examples, values=settings.values,
-                )  # fmt: skip
-            except ContextTooLarge as exc:
-                stop, stop_detail = "context_too_large", str(exc)
-                break
-            dropped += [d for d in context.dropped if d not in dropped]
-            shown = [f"{m.table}.{m.column}: {m.value}" for m in context.matches]
-            matched += [m for m in shown if m not in matched]
-            purpose: Purpose = "generate" if feedback is None else "repair"
-            completion, call, step_id = call_model(
-                config, provider, render(context), purpose, audit, request_id
-            )
+    every_table = tuple(layer.tables)
+    tables = every_table
+    linking: Linking | None = None
+    feedback: Feedback | None = None
+    widened_at: int | None = None
+    try:
+        if settings.linking:
+            link_prompt = render(build_link_context(layer, question, evidence))
+            completion, call, step_id = route.call(lambda _: link_prompt, "link")
             calls.append(call)
-            sql = extract_sql(completion.text)
-            attempt = tool.run_query(sql, number, parent_step_id=step_id)
-            attempts.append(attempt)
-            if attempt.result is not None:
-                break
-            if attempt.rejection is not None and attempt.rejection.reason in STOP_AT_ONCE:
-                stop = "unsafe"
-                break
-            if attempt.failure is not None and attempt.failure.kind not in REPAIRED_FAILURES:
-                stop = "not_repairable"
-                break
-            if len(attempts) > 1 and _same_sql(attempts[-2].sql_original, sql):
-                stop = "repeated"
-                break
-            if number == settings.max_attempts:
-                stop = "attempt_limit"
-                break
-            feedback = Feedback(sql or "(no SQL found in the reply)", _problem(attempt, layer))
-            if tables != every_table and _names_something_missing(attempt):
-                tables, widened_at = every_table, number + 1
+            result = link(completion.text, layer)
+            linking = Linking(result.tables, result.chosen, result.added, result.fallback)
+            tables = result.tables
+            detail = f"tables: {', '.join(result.tables)}"
+            if result.added:
+                detail += f"; added through keys: {', '.join(result.added)}"
+            audit.write(
+                EventRecord(
+                    request_id, uuid4(), attempt=0, stage="link",
+                    decision="fallback" if result.fallback else "linked",
+                    reason=result.fallback, detail=detail, parent_step_id=step_id,
+                )
+            )  # fmt: skip
+
+        on_model: dict[str, int] = {}  # attempts per model, for max_attempts
+        with open_query_tool(source, audit, request_id) as tool:
+            number = 0
+            while True:
+                number += 1
+                built: list[Context] = []
+
+                def prompt_for(
+                    model: ModelConfig,
+                    visible: tuple[str, ...] = tables,
+                    repair: Feedback | None = feedback,
+                    out: list[Context] = built,
+                ) -> str:
+                    # Built for the model that gets it: the budget depends on its context.
+                    context = build_context(
+                        layer, visible, question, evidence,
+                        semantic=settings.semantic, feedback=repair,
+                        budget_chars=budget_chars(model),
+                        rules=settings.rules, examples=settings.examples,
+                        values=settings.values,
+                    )  # fmt: skip
+                    out.append(context)
+                    return render(context)
+
+                purpose: Purpose = "generate" if feedback is None else "repair"
+                try:
+                    completion, call, step_id = route.call(prompt_for, purpose)
+                except ContextTooLarge as exc:
+                    stop, stop_detail = "context_too_large", str(exc)
+                    break
+                calls.append(call)
+                context = built[-1]
+                dropped += [d for d in context.dropped if d not in dropped]
+                shown = [f"{m.table}.{m.column}: {m.value}" for m in context.matches]
+                matched += [m for m in shown if m not in matched]
+                sql = extract_sql(completion.text)
+                attempt = tool.run_query(sql, number, parent_step_id=step_id)
+                attempts.append(attempt)
+                if attempt.result is not None:
+                    break
+                if attempt.rejection is not None and attempt.rejection.reason in STOP_AT_ONCE:
+                    stop = "unsafe"
+                    break
+                if attempt.failure is not None and attempt.failure.kind not in REPAIRED_FAILURES:
+                    stop = "not_repairable"
+                    break
+                on_model[call.model_id] = on_model.get(call.model_id, 0) + 1
+                ran_out: StopReason | None = None
+                if len(attempts) > 1 and _same_sql(attempts[-2].sql_original, sql):
+                    ran_out = "repeated"
+                elif on_model[call.model_id] >= settings.max_attempts:
+                    ran_out = "attempt_limit"
+                if ran_out is not None and not route.escalate(ran_out):
+                    stop = ran_out
+                    break
+                feedback = Feedback(sql or "(no SQL found in the reply)", _problem(attempt, layer))
+                if tables != every_table and _names_something_missing(attempt):
+                    tables, widened_at = every_table, number + 1
+    except RequestLimitReached as exc:
+        stop, stop_detail = "request_limit", str(exc)
     return Answer(
         request_id=request_id,
         data_source=source.name,
@@ -185,6 +215,7 @@ def answer(
         matched_values=tuple(matched),
         stop_reason=stop,
         stop_detail=stop_detail,
+        route=tuple(route.events),
     )
 
 

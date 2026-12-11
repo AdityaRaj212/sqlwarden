@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS audit_event (
     parent_step_id uuid,
     created_at     timestamptz NOT NULL DEFAULT clock_timestamp(),
     attempt        integer NOT NULL,
-    stage          text NOT NULL,       -- link, allowlist, cost, execute
+    stage          text NOT NULL,       -- route, link, allowlist, cost, execute
     decision       text NOT NULL,       -- accepted, rejected, failed, succeeded
     reason         text,                -- a named reason, such as write or cost_limit
     detail         text,
@@ -39,8 +39,8 @@ CREATE TABLE IF NOT EXISTS llm_call (
     purpose         text NOT NULL,      -- link, generate or repair
     model_id        text NOT NULL,
     tier            text NOT NULL,
-    outcome         text NOT NULL,      -- ok, unavailable, error
-    fallback_reason text,
+    outcome         text NOT NULL,      -- ok, rate_limited, unavailable, error
+    fallback_reason text,               -- why this model: the earlier one's id and reason
     input_tokens    integer,
     output_tokens   integer,
     duration_ms     integer
