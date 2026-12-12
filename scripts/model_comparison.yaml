@@ -1,0 +1,126 @@
+# The model comparison of ADR 0025: candidates, their free-tier pacing and paid prices.
+# Read by scripts/compare_models.py. Prices and limits were read on the dates given and
+# change often; they are used to pace runs and estimate cost, never as results.
+#
+# Prompt budget: every model except Groq gets the local reference's budget,
+# (context_tokens - max_output_tokens) x 2.5 = 35,840 characters, so the prompts are the
+# same. Groq's free plan refuses any call over 8,000 tokens (prompt plus max_tokens), so
+# its budget is 14,880 characters: a handicap of its free tier, recorded in the report.
+
+stage1:
+  questions: 40
+  seed: 25            # random.Random(25).sample(sorted tuning IDs, 40)
+
+reference:            # deterministic, already run with the same agent settings
+  id: local-qwen2.5-coder-7b
+  label: Qwen2.5-Coder 7B (local)
+  run: runs/m4b/local-defaults-tuning
+
+models:
+  - label: GPT-OSS 120B (Groq)
+    model:
+      id: groq-gpt-oss-120b
+      provider: openai_compatible
+      base_url: https://api.groq.com/openai/v1
+      model: openai/gpt-oss-120b
+      api_key_env: GROQ_API_KEY
+      data_use: may_train
+      context_tokens: 8000
+      max_output_tokens: 2048
+      reasoning_effort: low
+    pacing:           # response headers, 2026-12-11: 1,000 requests/day, 8,000 tokens/min
+      requests_per_minute: 30
+      tokens_per_minute: 8000
+      requests_per_day: 1000
+      day_timezone: UTC
+      chars_per_token: 3.5  # Groq counted 4.3 (12,700 characters, 2,937 tokens); with margin
+    price: {input_per_m: 0.33, output_per_m: 0.71, read: 2026-12-10, source: console.groq.com/docs/models}
+
+  - label: Gemini 3.1 Flash-Lite
+    model:
+      id: gemini-3.1-flash-lite
+      provider: openai_compatible
+      base_url: https://generativelanguage.googleapis.com/v1beta/openai
+      model: gemini-3.1-flash-lite
+      api_key_env: GEMINI_API_KEY_FREE
+      data_use: may_train
+      context_tokens: 18432
+      max_output_tokens: 4096
+      reasoning_effort: low
+      temperature: null
+      seed: null
+    pacing:           # free-tier limits are shown only in AI Studio: to be read by the owner
+      requests_per_minute: 5
+      day_timezone: America/Los_Angeles
+    price: {input_per_m: 0.25, output_per_m: 1.50, read: 2026-12-11, source: aistudio.google.com/docs/pricing}
+
+  - label: Gemini 3.8 Flash
+    model:
+      id: gemini-3.8-flash
+      provider: openai_compatible
+      base_url: https://generativelanguage.googleapis.com/v1beta/openai
+      model: gemini-3.8-flash
+      api_key_env: GEMINI_API_KEY_FREE
+      data_use: may_train
+      context_tokens: 18432
+      max_output_tokens: 4096
+      reasoning_effort: low
+      temperature: null
+      seed: null
+    pacing:           # 429 body, 2026-12-11: GenerateRequestsPerDayPerProjectPerModel-FreeTier 20
+      requests_per_minute: 5
+      requests_per_day: 20
+      day_timezone: America/Los_Angeles
+    price: {input_per_m: 0.75, output_per_m: 3.75, read: 2026-12-11, source: aistudio.google.com/docs/pricing (doubles 2027-01-01)}
+
+  - label: Gemma 4 31B (Gemini API)
+    model:
+      id: gemma-4-31b
+      provider: openai_compatible
+      base_url: https://generativelanguage.googleapis.com/v1beta/openai
+      model: gemma-4-31b-it
+      api_key_env: GEMINI_API_KEY_FREE
+      data_use: may_train
+      context_tokens: 18432
+      max_output_tokens: 4096
+      seed: null
+    pacing:
+      requests_per_minute: 5
+      day_timezone: America/Los_Angeles
+    price: {input_per_m: 0.20, output_per_m: 0.40, read: 2026-12-11, source: openrouter.ai/api/v1/models (google/gemma-4-31b-it; no paid tier on the Gemini API)}
+
+  - label: Nemotron 3 Ultra (OpenRouter)
+    model:
+      id: nemotron-3-ultra
+      provider: openai_compatible
+      base_url: https://openrouter.ai/api/v1
+      model: nvidia/nemotron-3-ultra-550b-a55b:free
+      api_key_env: OPEN_ROUTER_API_KEY
+      data_use: may_train
+      context_tokens: 18432
+      max_output_tokens: 4096
+      seed: null
+    pacing:           # openrouter.ai/docs/api-reference/limits, 2026-12-11: 20/min, 50/day
+      requests_per_minute: 9    # both run at once and share the account's 20/min
+      requests_per_day: 50
+      quota_group: openrouter-free
+      day_timezone: UTC
+    price: {input_per_m: 0.30, output_per_m: 1.20, read: 2026-12-11, source: openrouter.ai/api/v1/models (paid variant)}
+
+  - label: Nemotron 3.5 Lightning (OpenRouter)
+    model:
+      id: nemotron-3.5-lightning
+      provider: openai_compatible
+      base_url: https://openrouter.ai/api/v1
+      model: nvidia/nemotron-3.5-lightning:free
+      api_key_env: OPEN_ROUTER_API_KEY
+      data_use: may_train
+      context_tokens: 18432
+      max_output_tokens: 4096
+      seed: null
+    pacing:
+      requests_per_minute: 9    # both run at once and share the account's 20/min
+      requests_per_day: 50
+      quota_group: openrouter-free
+      day_timezone: UTC
+    price: {input_per_m: 0.025, output_per_m: 0.10, read: 2026-12-11, source: openrouter.ai/api/v1/models (paid variant)}

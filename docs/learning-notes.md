@@ -399,3 +399,11 @@ Each request has a budget: 8 model calls, 3 paid calls, 300 seconds. Without the
 ### The first chain run: the plumbing worked, the free tiers didn't carry it
 
 19 of 150 correct, against 12 for the local runs, and still "no measurable difference" (p ≈ 0.17 to 0.19). The bigger lesson is in who answered: the local model 106 times, Groq 40, Gemini 4. The free tiers spent most of the run cooling down after rate limits, which is exactly what the router is for, and it never left a question unanswered. But that means the per-model counts aren't a model comparison: which model got a question depended on the clock, not the question. And because the chain used the default settings, which have never been run on the local model alone, the 19 against 12 mixes two changes at once. One change at a time is the only way to know what caused a difference.
+
+### The control run: one change at a time pays off
+
+Running the same settings on the local model alone gave 8, against the chain's 19. Now only the models differ, and the paired test calls it measured (p = 0.0074), the first time anything in this project passed the bar. The local model being deterministic turned out to be useful: its run tells me what it *would* have answered on every question. On the 67 questions where the local model did all the work inside the chain, it gave exactly the same SQL as alone, all 67. On the 44 questions a hosted model answered, the hosted models got 12 right where the local model got 2. So the gain is the hosted models, not the settings. I still call that second number an explanation, not a result, because I found it after looking at the data. The settings themselves (the defaults, 8) are not measurably different from everything on (12).
+
+### The router only moves forward
+
+When the local model got stuck at the end of the chain, Groq had often finished its cool-down by then, but the router never goes back to an earlier model. That keeps a request simple and bounded, and the order predictable. The cost is that a request can end on the weakest model while a stronger one is free again. Going back would need a rule for how often, and it would interact with the call limits.

@@ -876,7 +876,9 @@ setting of the evaluated agent, and the run identity records them.
   owner decided to keep them on ([ADR 0023](adr/0023-defaults-rule-covers-optional-items-only.md)):
   the rule now covers optional prompt items only.
 - The default configuration that results (M4's parts on, the three items off) has not
-  been run as a whole at 16,384 tokens. The closest measured run is the M4 agent (9
+  been run as a whole at 16,384 tokens. (It was run in M5: 8 correct, no measurable
+  difference from the agent with every part on; see
+  [Local-only control](#local-only-control).) The closest measured run is the M4 agent (9
   correct at 8,192 tokens).
 
 ## M5: model chain and data policy
@@ -958,17 +960,64 @@ local notes; the run identity records every model's settings.
   p = 0.167. **No measurable difference** in either case
   (`runs/m4b/compare-*-vs-chain-free.txt`).
 
-What this run can and can't say:
+What this run can and can't say on its own:
 
 - The per-model counts are not a comparison of models. Which model answered a question
   depended on rate limits at that moment, not on the question, and the groups are small
   (40 and 4).
-- The chain run's agent settings (the defaults) have not been run on the local model
-  alone, so a difference against the local runs would mix the models with the settings.
+- Against the local runs it mixes two changes, the models and the agent settings. The
+  local-only control below separates them.
+- Every `repeated` (16) and `attempt_limit` (7) stop happened on `local`, the last model
+  the request could reach. A model that was cooling down earlier in a request is not
+  tried again when its cool-down ends: the router only moves forward along the chain.
 - The routing worked as designed throughout: every rate limit moved on and cooled down,
   every 503 was retried once, and nothing was left unanswered for want of a model.
 - The free tiers could not carry a sequential evaluation: within a few questions both
   were mostly cooling down. As served, one person's questions are much further apart.
+
+### Local-only control
+
+Run `local-defaults-tuning` (2026-12-11): the same harness, configuration file, agent
+settings and routing limits as `chain-free-tuning`, with the chain `[local]` only. So
+the two runs differ in their models alone. This is also the first run of the default
+agent settings as a whole at 16,384 tokens (ADR 0023 noted it was missing).
+
+- **Result.** 8 of 150 correct. Outcomes: 110 wrong rows, 22 database errors, 7 wrong
+  columns, 3 rejected. No reply was cut off and no request reached a limit. About 73
+  minutes; model time 4,383 s, median 21.0 s per question.
+- **Compared question by question** (ADR 0018):
+
+| First run | Second run | Correct | Only first / only second | p | Verdict |
+|---|---|---|---|---|---|
+| `local-defaults-tuning` | `chain-free-tuning` | 8 / 19 | 2 / 13 | 0.0074 | **measured: the chain is better** |
+| `baseline-tuning` | `local-defaults-tuning` | 12 / 8 | 7 / 3 | 0.344 | no measurable difference |
+| `agent-0022-tuning` | `local-defaults-tuning` | 12 / 8 | 7 / 3 | 0.344 | no measurable difference |
+
+  The chain's difference is −7.3 points with a 95% interval of [−12.7, −2.7]
+  (`runs/m4b/compare-local-defaults-vs-chain-free.txt`). It is the first comparison in
+  the project that ADR 0018's rule calls measured.
+- **Where the gain came from.** The local model is deterministic, so the local-only run
+  shows what `local` would have answered on every question:
+  - On the 67 questions where `local` made every call in the chain run, its final SQL was
+    the same as in the local-only run on all 67, and so were the results (3 correct).
+  - On the 44 questions a hosted model answered, the hosted models got 12 right (Groq 9
+    of 40, Gemini 3 of 4) where `local` alone got 2. They disagree on 12 questions, 11
+    to the hosted models (exact test p = 0.0063).
+  - On the 39 questions where a hosted model did the linking or an earlier attempt and
+    `local` gave the final answer, 4 were correct against 3 for `local` alone.
+
+  The 44-question split was not designed: rate limits chose which questions went to the
+  hosted models, by when they came, not by what they asked. That is close to a random
+  split, but this is an analysis made after seeing the data, not a comparison fixed in
+  advance, so it is reported as an explanation, not as a second measured result.
+- **What it means.** The default settings on the local model alone are not measurably
+  different from the agent with every part on, or from the baseline. The chain's 19 is
+  explained by the hosted models, not by the settings. Groq and Gemini can't be told
+  apart: Gemini answered only 4 questions.
+- **Limits.** One tuning split of mostly challenging questions; many comparisons have now
+  been made on it, so one "measured" can still be chance (ADR 0018). The held-out split
+  confirms the final choice once (M7). Hosted models are not pinned: the same name may
+  answer differently later.
 
 ### Tests
 
@@ -984,6 +1033,7 @@ What this run can and can't say:
 
 ### Still to do
 
-- Setting the default order (plan M5). This run doesn't measure the models against each
-  other, so it gives no reason to change ADR 0016's order; the owner decides.
+- Setting the default order (plan M5). The control supports hosted models before the
+  local one, which is ADR 0016's order. Groq against Gemini is not measured; the owner
+  decides.
 - A paid model in the chain, once billing is enabled.
