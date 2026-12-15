@@ -124,3 +124,44 @@ models:
       quota_group: openrouter-free
       day_timezone: UTC
     price: {input_per_m: 0.025, output_per_m: 0.10, read: 2026-12-11, source: openrouter.ai/api/v1/models (paid variant)}
+
+  # Paid, through OpenRouter (added 2026-12-14). Each is pinned to one host, because
+  # OpenRouter serves one model from several hosts and some run compressed weights.
+  # Prices are the pinned host's, from openrouter.ai/api/v1/models/<model>/endpoints.
+  - label: Gemini 3.8 Flash (OpenRouter, paid)
+    model:
+      id: gemini-3.8-flash-or
+      provider: openai_compatible
+      base_url: https://openrouter.ai/api/v1
+      model: google/gemini-3.8-flash
+      api_key_env: OPEN_ROUTER_API_KEY_PAID
+      tier: paid
+      data_use: may_train  # Google's paid terms don't train; kept cautious via a gateway
+      context_tokens: 18432
+      max_output_tokens: 4096
+      reasoning_effort: low
+      temperature: null
+      seed: null
+      openrouter_hosts: [google-ai-studio]  # the service the free entry uses
+    pacing:           # paid: no daily cap (openrouter.ai/docs/api-reference/limits)
+      requests_per_minute: 20
+    price: {input_per_m: 0.75, output_per_m: 3.75, read: 2026-12-14, source: openrouter.ai/api/v1/models/google/gemini-3.8-flash/endpoints (google-ai-studio)}
+
+  - label: DeepSeek V4.1 Flash 1017 (OpenRouter, paid)
+    model:
+      id: deepseek-v4.1-flash-1017
+      provider: openai_compatible
+      base_url: https://openrouter.ai/api/v1
+      model: deepseek/deepseek-v4.1-flash-1017
+      api_key_env: OPEN_ROUTER_API_KEY_PAID
+      tier: paid
+      data_use: may_train  # depends on the host's terms, not checked
+      context_tokens: 18432
+      max_output_tokens: 4096
+      reasoning_effort: low   # as the other reasoning models that accept it
+      temperature: null
+      seed: null
+      openrouter_hosts: [deepinfra/fp8]  # 8-bit weights; many hosts serve 4-bit
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 0.098, output_per_m: 0.294, read: 2026-12-14, source: openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash-1017/endpoints (deepinfra/fp8)}

@@ -8,6 +8,7 @@ import pytest
 
 from sqlwarden.config import ModelConfig
 from sqlwarden.evaluation.pacing import (
+    CreditExhausted,
     DailyBudgetReached,
     PacedProvider,
     Pacing,
@@ -19,6 +20,7 @@ from sqlwarden.providers.base import (
     Completion,
     ProviderConfigError,
     ProviderError,
+    ProviderOutOfCredit,
     ProviderRateLimited,
 )
 
@@ -190,6 +192,26 @@ def test_other_errors_pass_through_and_are_logged(tmp_path: Path) -> None:
     with pytest.raises(ProviderConfigError):
         p.complete("x")
     assert log(tmp_path)[0]["outcome"] == "error"
+
+
+def test_the_host_that_answered_is_logged(tmp_path: Path) -> None:
+    class Served(Inner):
+        def complete(self, prompt: str) -> Completion:
+            return Completion("ok", "m", 10, 5, False, served_by="DeepInfra")
+
+    p, _, _ = paced(tmp_path, Pacing(), Served())
+    p.complete("x")
+    assert log(tmp_path)[0]["served_by"] == "DeepInfra"
+
+
+def test_out_of_credit_stops_the_run(tmp_path: Path) -> None:
+    # A paid model without credit must not fail the question: the runner would record
+    # it as wrong. Stopping leaves the question unrecorded, to answer on resume.
+    p, _, _ = paced(tmp_path, Pacing(), Inner([ProviderOutOfCredit("HTTP 402")]))
+    with pytest.raises(CreditExhausted) as stopped:
+        p.complete("x")
+    assert isinstance(stopped.value, RunStopped)
+    assert log(tmp_path)[0]["outcome"] == "out_of_credit"
 
 
 def test_failed_requests_count_against_the_day(tmp_path: Path) -> None:

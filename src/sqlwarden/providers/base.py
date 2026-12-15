@@ -16,6 +16,7 @@ class Completion:
     input_tokens: int | None
     output_tokens: int | None
     output_truncated: bool  # the model hit its output limit, so the text may be cut
+    served_by: str | None = None  # the host that answered, when a gateway says (OpenRouter)
 
 
 class ProviderError(Exception):
@@ -36,6 +37,11 @@ class ProviderRateLimited(ProviderUnavailable):
 
 class ProviderConfigError(ProviderError):
     """Wrong model name or key, billing, a prompt too long for the model, or similar."""
+
+
+class ProviderOutOfCredit(ProviderConfigError):
+    """Payment required (HTTP 402): the account's credit or the key's spending limit is
+    used up. A configuration error to the router; an evaluation run stops on it."""
 
 
 class Provider(Protocol):

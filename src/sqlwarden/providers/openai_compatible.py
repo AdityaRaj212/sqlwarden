@@ -7,7 +7,11 @@ or local server that speaks the protocol. The errors map to design 5.3's kinds:
 |----------------------------------------------|----------------------|------------------------|
 | 429                                          | ProviderRateLimited  | next model, cool-down  |
 | 408, 422, 498, 5xx, timeout, no connection   | ProviderUnavailable  | one retry, then next   |
-| 401, 402, 403, 400, 404, 413, other 4xx      | ProviderConfigError  | next, reported loudly  |
+| 401, 403, 400, 404, 413, other 4xx           | ProviderConfigError  | next, reported loudly  |
+| 402 (out of credit)                          | ProviderOutOfCredit  | next, reported loudly  |
+
+OpenRouter extensions: `openrouter_hosts` pins the hosts that may serve the model, and the
+reply's `provider` field, the host that answered, is returned as `served_by`.
 
 The reply's text is `choices[0].message.content`. Some reasoning models put their
 reasoning in a separate field, which is ignored. An empty or filtered answer is returned
@@ -26,6 +30,7 @@ from sqlwarden.providers.base import (
     Completion,
     ProviderConfigError,
     ProviderError,
+    ProviderOutOfCredit,
     ProviderRateLimited,
     ProviderUnavailable,
 )
@@ -59,6 +64,8 @@ class OpenAICompatibleProvider:
             body["seed"] = c.seed
         if c.reasoning_effort is not None:
             body["reasoning_effort"] = c.reasoning_effort
+        if c.openrouter_hosts:
+            body["provider"] = {"order": list(c.openrouter_hosts), "allow_fallbacks": False}
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         url = c.base_url.rstrip("/") + "/chat/completions"
         try:
@@ -75,6 +82,8 @@ class OpenAICompatibleProvider:
                 raise ProviderRateLimited(message, _retry_after(response))
             if status >= 500 or status in TRANSIENT:
                 raise ProviderUnavailable(message)
+            if status == 402:
+                raise ProviderOutOfCredit(message)
             raise ProviderConfigError(message)
         try:
             data = response.json()
@@ -89,6 +98,7 @@ class OpenAICompatibleProvider:
             input_tokens=usage.get("prompt_tokens"),
             output_tokens=usage.get("completion_tokens"),
             output_truncated=choice.get("finish_reason") == "length",
+            served_by=data.get("provider") if isinstance(data.get("provider"), str) else None,
         )
 
 

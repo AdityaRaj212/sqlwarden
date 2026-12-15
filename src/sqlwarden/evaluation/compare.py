@@ -55,6 +55,37 @@ def mcnemar_exact(only_a: int, only_b: int) -> float:
     return min(1.0, 2 * tail)
 
 
+@dataclass(frozen=True)
+class OverRuns:
+    more_a: int  # questions A answered correctly in more of its runs than B
+    more_b: int
+    ties: int
+    p_value: float
+
+
+def over_runs(
+    a_runs: Sequence[Mapping[int, bool]],
+    b_runs: Sequence[Mapping[int, bool]],
+    questions: Sequence[int],
+) -> OverRuns:
+    """Paired test over repeated runs (ADR 0025): per question, count each model's
+    correct runs, and test the questions where one is ahead with the same exact binomial
+    test at 1/2. Questions stay the unit, so repeats are not counted as new questions;
+    with one run each it is McNemar's test."""
+    if len(a_runs) != len(b_runs) or not a_runs:
+        raise NotComparable("both models need the same number of runs, at least one")
+    runs = [*a_runs, *b_runs]
+    if any(q not in r for r in runs for q in questions):
+        raise NotComparable("every run must have every question")
+    more_a = more_b = 0
+    for q in questions:
+        a, b = sum(r[q] for r in a_runs), sum(r[q] for r in b_runs)
+        more_a += a > b
+        more_b += b > a
+    ties = len(questions) - more_a - more_b
+    return OverRuns(more_a, more_b, ties, mcnemar_exact(more_a, more_b))
+
+
 def paired_interval(
     a: Sequence[bool], b: Sequence[bool], resamples: int = RESAMPLES, seed: int = SEED
 ) -> tuple[float, float]:

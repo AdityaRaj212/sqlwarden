@@ -16,6 +16,8 @@ would be spent twice.
   that survives a stopped run. When the day's requests are used, the run stops
   (`DailyBudgetReached`) and resumes the next day. A question starts only when its
   reserve of requests is left, so a question is rarely cut off half-way.
+- **Out of credit.** A paid model's 402 stops the run (`CreditExhausted`) instead of
+  failing the question, which the runner would record as a wrong answer.
 - **A 429 that gets through** is waited out (the provider's `retry-after`, or the next
   wait of `rate_limit_waits_s`) and retried. When the waits are used up, the run stops.
   A question cut off by a stop is not recorded, and is answered again on resume.
@@ -42,7 +44,13 @@ from zoneinfo import ZoneInfo
 from sqlwarden.agent import CHARS_PER_TOKEN
 from sqlwarden.config import ModelConfig
 from sqlwarden.evaluation.runner import RunStopped
-from sqlwarden.providers.base import Completion, Provider, ProviderError, ProviderRateLimited
+from sqlwarden.providers.base import (
+    Completion,
+    Provider,
+    ProviderError,
+    ProviderOutOfCredit,
+    ProviderRateLimited,
+)
 from sqlwarden.providers.base import ProviderUnavailable as _Unavailable
 
 WINDOW_S = 60.0
@@ -54,6 +62,10 @@ class DailyBudgetReached(RunStopped):
 
 class RateLimitedTooOften(RunStopped):
     """The provider kept refusing after every wait: a limit the pacing doesn't know."""
+
+
+class CreditExhausted(RunStopped):
+    """A paid model's credit or spending limit is used up: add credit, then resume."""
 
 
 @dataclass(frozen=True)
@@ -176,6 +188,9 @@ class PacedProvider:
                     raise RateLimitedTooOften(f"{self._model.id}: {exc}") from exc
                 self._sleep(exc.retry_after_seconds or wait)
                 continue
+            except ProviderOutOfCredit as exc:
+                self._log(waited, start, "out_of_credit", len(prompt), tokens, str(exc))
+                raise CreditExhausted(f"{self._model.id}: {exc}") from exc
             except ProviderError as exc:
                 outcome = "unavailable" if isinstance(exc, _Unavailable) else "error"
                 self._log(waited, start, outcome, len(prompt), tokens, str(exc))
@@ -238,6 +253,7 @@ class PacedProvider:
             "estimated_tokens": tokens,
             "input_tokens": completion.input_tokens if completion else None,
             "output_tokens": completion.output_tokens if completion else None,
+            "served_by": completion.served_by if completion else None,
             "error": error[:300] if error else None,
         }
         self._write(entry)

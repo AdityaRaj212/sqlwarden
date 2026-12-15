@@ -8,6 +8,7 @@ from sqlwarden.evaluation.compare import (
     NotComparable,
     compare,
     mcnemar_exact,
+    over_runs,
     paired_interval,
 )
 
@@ -91,3 +92,28 @@ class TestCompare:
     def test_refuses_an_incomplete_run(self) -> None:
         with pytest.raises(NotComparable, match="second run is incomplete: 1"):
             compare(run([1, 2]), records({1: True, 2: False}), run([1, 2]), records({1: True}))
+
+
+def test_over_runs_with_one_run_each_is_mcnemar() -> None:
+    a = {1: True, 2: True, 3: False, 4: True}
+    b = {1: False, 2: True, 3: True, 4: False}
+    result = over_runs([a], [b], [1, 2, 3, 4])
+    assert (result.more_a, result.more_b) == (2, 1)
+    assert result.p_value == mcnemar_exact(2, 1)
+
+
+def test_over_runs_counts_questions_not_runs() -> None:
+    # Question 1: A right twice, B once, so A ahead. Question 2: one each, a tie, no
+    # information. Question 3: B right twice, A never, so B ahead.
+    a1, a2 = {1: True, 2: True, 3: False}, {1: True, 2: False, 3: False}
+    b1, b2 = {1: True, 2: False, 3: True}, {1: False, 2: True, 3: True}
+    result = over_runs([a1, a2], [b1, b2], [1, 2, 3])
+    assert (result.more_a, result.more_b, result.ties) == (1, 1, 1)
+    assert result.p_value == 1.0
+
+
+def test_over_runs_needs_every_question_in_every_run() -> None:
+    with pytest.raises(NotComparable):
+        over_runs([{1: True}], [{2: True}], [1])
+    with pytest.raises(NotComparable):
+        over_runs([{1: True}, {1: True}], [{1: False}], [1])

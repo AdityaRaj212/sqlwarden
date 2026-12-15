@@ -10,6 +10,7 @@ from sqlwarden.config import ModelConfig
 from sqlwarden.providers.base import (
     ProviderConfigError,
     ProviderError,
+    ProviderOutOfCredit,
     ProviderRateLimited,
     ProviderUnavailable,
 )
@@ -85,6 +86,26 @@ def test_optional_fields_are_sent_only_when_set() -> None:
     assert seen[0]["reasoning_effort"] == "low"
 
 
+def test_a_pinned_host_is_sent_without_fallbacks() -> None:
+    # OpenRouter serves one model from many hosts, some with a compressed copy: pinning
+    # one host keeps every call of a run on the same weights.
+    seen: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json=OK_BODY | {"provider": "DeepInfra"})
+
+    config = CONFIG.model_copy(update={"openrouter_hosts": ("deepinfra/fp8",)})
+    completion = provider_with(handler, config).complete("q")
+    assert seen[0]["provider"] == {"order": ["deepinfra/fp8"], "allow_fallbacks": False}
+    assert completion.served_by == "DeepInfra"
+
+
+def test_the_host_is_unknown_when_the_reply_does_not_say() -> None:
+    completion = provider_with(lambda r: httpx.Response(200, json=OK_BODY)).complete("q")
+    assert completion.served_by is None
+
+
 def test_no_key_for_a_local_server() -> None:
     seen: list[httpx.Request] = []
 
@@ -154,6 +175,15 @@ def test_client_errors_are_configuration_errors(status: int) -> None:
     body = {"error": {"message": "bad key sk-12345"}}
     with pytest.raises(ProviderConfigError, match=f"HTTP {status}"):
         provider_with(lambda r: httpx.Response(status, json=body)).complete("q")
+
+
+def test_payment_required_is_out_of_credit() -> None:
+    # OpenRouter answers 402 when the credit, or the key's spending limit, is used up.
+    # Still a configuration error, so the router's handling doesn't change.
+    body = {"error": {"message": "Insufficient credits"}}
+    with pytest.raises(ProviderOutOfCredit, match="HTTP 402") as raised:
+        provider_with(lambda r: httpx.Response(402, json=body)).complete("q")
+    assert isinstance(raised.value, ProviderConfigError)
 
 
 def test_error_text_never_contains_the_key() -> None:

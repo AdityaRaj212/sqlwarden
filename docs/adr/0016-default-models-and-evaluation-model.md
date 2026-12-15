@@ -1,6 +1,6 @@
 # 0016. Default models: a local model for evaluation, free hosted models first for questions
 
-- Status: Approved; how the local model is reached is superseded by [0017](0017-local-model-through-ollama-native-api.md) (native Ollama API, not the OpenAI-compatible adapter)
+- Status: Approved; how the local model is reached is superseded by [0017](0017-local-model-through-ollama-native-api.md) (native Ollama API, not the OpenAI-compatible adapter); the default chain is superseded by [0027](0027-default-chain-deepseek-then-gemini.md); the evaluation model is superseded by [0026](0026-evaluation-model-and-follow-up-runs.md)
 - Date: 2026-12-04
 
 ## Context

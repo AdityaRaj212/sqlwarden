@@ -1,6 +1,6 @@
 # Build plan
 
-Status: **approved, Phase 2** (2026-12-04). M0 to M4b are complete (see [verification.md](verification.md)). M4b was added and approved on 2026-12-09, with ADRs 0018 to 0020 (0020 superseded by 0021, approved the same day), and completed on 2026-12-10 with ADRs 0022 and 0023. M5 started on 2026-12-10 with [ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md); its code is built, and the first chain run (free tiers only) was made on 2026-12-11. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05.
+Status: **approved, Phase 2** (2026-12-04). M0 to M5 are complete (see [verification.md](verification.md)). M4b was added and approved on 2026-12-09, with ADRs 0018 to 0020 (0020 superseded by 0021, approved the same day), and completed on 2026-12-10 with ADRs 0022 and 0023. M5 started on 2026-12-10 with [ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md); its code is built, and the first chain run (free tiers only) was made on 2026-12-11. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05. M6b was dropped on 2026-12-14 at the owner's decision; its measurements moved into M5's close-out ([ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md), accepted 2026-12-15). M5 was completed on 2026-12-15.
 
 Based on [requirements.md](requirements.md), [design.md](design.md) and the records in [adr/](adr/).
 
@@ -175,7 +175,7 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 
 ## M5: Model chain and data policy
 
-**Status:** in progress (2026-12-11). Built and tested: the OpenAI-compatible adapter, used for Groq and Gemini ([ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md), which replaces the Google Gen AI SDK below), the router, private data sources, the S14, S15 and S17 cases, and `scripts/evaluate.py --chain` for the chain run ([verification.md](verification.md#m5-model-chain-and-data-policy)). The chain run was made on 2026-12-11 with the free tiers and the local model, without the paid model, whose key has no billing yet ([verification.md](verification.md#chain-run-on-the-tuning-split)). A local-only control with the same settings followed (8 correct against the chain's 19, measured, p = 0.0074). Not done: setting the default order. The results support hosted models before the local one, as in ADR 0016's order; Groq against Gemini is not measured. The owner decides.
+**Status:** complete (2026-12-15). Results are in [verification.md](verification.md#m5-model-chain-and-data-policy): the model comparison, the evaluation model, the baseline, the M4b layers and the default chain. As first built (2026-12-11): the OpenAI-compatible adapter, used for Groq and Gemini ([ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md), which replaces the Google Gen AI SDK below), the router, private data sources, the S14, S15 and S17 cases, and `scripts/evaluate.py --chain` for the chain run ([verification.md](verification.md#m5-model-chain-and-data-policy)). The chain run was made on 2026-12-11 with the free tiers and the local model, without the paid model, whose key has no billing yet ([verification.md](verification.md#chain-run-on-the-tuning-split)). A local-only control with the same settings followed (8 correct against the chain's 19, measured, p = 0.0074). Not done: setting the default order. The results support hosted models before the local one, as in ADR 0016's order; Groq against Gemini is not measured. The owner decides.
 
 **Goal:** free first, paid or local when needed, never against policy.
 
@@ -199,6 +199,14 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 
 **Needed from the owner:** Groq and Gemini API keys (free tier, and paid for the last model), and confirmation that their current terms have been read.
 
+**Close-out (added 2026-12-14, [ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md), accepted; done 2026-12-15).** The model comparison ([ADR 0025](adr/0025-model-comparison-experiment.md)) chose Gemini 3.8 Flash. These measurements, first planned for M6b, use it as the evaluation model and are judged by ADR 0026's one-run rule:
+1. A review of the 31 tuning questions Gemini 3.8 Flash got wrong in both stage-2 runs (no model calls).
+2. The baseline prompt on Gemini 3.8 Flash, against the agent's defaults.
+3. All three M4b layers on, against the defaults; each layer on its own only if the difference is measured.
+4. Defaults decided by ADR 0018's rule. The held-out runs stay in M7 (owner's decision, 2026-12-15).
+5. The default chain ([ADR 0027](adr/0027-default-chain-deepseek-then-gemini.md), accepted): DeepSeek V4.1 Flash, then Gemini 3.8 Flash, then the local model, with `max_paid_calls` 7, in the example configuration. One chain run on the tuning split, compared with Gemini alone; its held-out run is in M7. The user retry it describes is built in M6. [ADR 0028](adr/0028-local-model-out-of-the-default-chain.md) (accepted 2026-12-15) took the local model out of the default chain; the held-out chain run in M7 uses DeepSeek then Gemini.
+6. `verification.md`, README and learning notes; ADR 0016's status line once ADRs 0026 and 0027 are accepted.
+
 ## M6: Onboarding, API and packaging
 
 **Goal:** a team can connect its own database without changing code.
@@ -221,13 +229,49 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 
 **New dependencies:** FastAPI, Uvicorn.
 
+## M6b: Accuracy with a capable model
+
+**Status:** dropped (2026-12-14) by the owner's decision. Tasks 1 and 2 moved into M5's close-out under [ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md); the held-out run of task 5 stays in M7. Tasks 3 and 4 (a row-duplication rule, an empty-result repair) are not planned. The section below is kept as it was proposed.
+
+**Proposed status:** proposed (2026-12-13). Added at the owner's request after the model comparison ([ADR 0025](adr/0025-model-comparison-experiment.md)), and placed after M6 by the owner (2026-12-13). Its tasks and ADRs are not yet approved.
+
+**Goal:** raise accuracy with general measures now that a capable model is available, and show each gain with ADR 0018's paired test. M4b's measures (values, rules, examples) showed no measurable gain, but they were measured on the local 7B model. A review of Gemini 3.1 Flash-Lite's 23 wrong-row answers in stage 1 found:
+- 9 misses from row duplication;
+- 8 from ignored instructions or data quirks;
+- 5 from guessed stored values, the kind the values layer targets;
+- 1 questionable reference answer;
+- none caused by linking, the safety layer or scoring.
+
+**Tasks**
+1. Measure M4b's layers with the capable model: Flash-Lite with all layers on, against its stage-1 run with the defaults. The 40-question run is a first look; a measured result needs the 150 tuning questions. A first look on 40 questions (2026-12-13) gave 10 correct with all layers against 15 with the defaults, no measurable difference (p = 0.18). A repeat of the default run, with identical settings, gave 11: 8 questions changed between the two default runs (p = 0.29), and only 7 of 40 SQL statements were identical. Gemini runs at its default temperature, so answers vary from run to run. Most of the all-layers losses are within that variation (repeat against all layers: 11 against 10, p = 1.0). Single 40-question runs cannot show a change of this size; the comparisons need more questions, repeated runs, or both.
+2. Accuracy work evaluates on a hosted model, while [ADR 0016](adr/0016-default-models-and-evaluation-model.md) pins the local model as the evaluation model. A new ADR records which model the accuracy runs use, and how a run stays reproducible when the hosted model can change.
+3. A rule for row duplication, if task 1 leaves it the largest cause: a fact about SQL, such as counting distinct keys when counting across a one-to-many join. It needs a new ADR, because ADR 0020's rule list changes.
+4. Optional: one repair attempt when a query returns no rows or only NULLs, with a hint to check stored values. It changes the agent loop of [ADR 0005](adr/0005-agent-loop-repair-and-v2-boundaries.md), so it needs a new ADR. Its risk is questions whose true answer is empty.
+5. Runs on the tuning split for each change, compared with `compare_runs.py`. Each new default is decided by ADR 0018's rule. Then one held-out run, made once, at the end.
+
+**Acceptance criteria**
+- Every change is reported by ADR 0018's rule, including "no measurable difference". A change becomes a default only as that rule allows.
+- No rule, example or hint names a BIRD database, table, column or value (ADR 0021).
+- The baseline prompt is unchanged: its template hash is the same as in M3.
+- The held-out split is run once, after the tuning work ends, and its result is reported whatever it is.
+
+**Test plan:** context tests for any new rule; loop tests with scripted fake responses for the empty-result repair, including a question whose true answer is empty; the existing loop and boundary tests unchanged.
+
+**Not included:**
+- Writing semantic notes from the tuning answers' mistakes. That would put knowledge of the questions into the context.
+- Prompt instructions to guess other spellings of a value. The values layer looks the value up instead.
+
+**New dependencies:** none expected.
+
+**Needed from the owner:** approval of this milestone and its ADRs; the evaluation model's free-tier quota, or a budget for paid runs.
+
 ## M7: Live attacks and final results
 
 **Goal:** evidence for the claims the project makes.
 
 **Tasks**
 - Live-agent red-team mode, including poisoned data (S4, S5); S12 and S13 end to end.
-- Final held-out and full-set evaluation runs.
+- Final held-out and full-set evaluation runs, once each, on the evaluation model of [ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md): the agent, the baseline and the served chain of [ADR 0027](adr/0027-default-chain-deepseek-then-gemini.md). About $10 for the 350 held-out questions at the 2027 price, from the tuning runs' costs: agent about $4.50, baseline about $3.70, chain about $1.50.
 - Published results and known gaps in the README.
 
 **Acceptance criteria**
@@ -279,5 +323,5 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 | Regenerated SQL changes results | M2 fidelity script | Revisit ADR 0007 |
 | Allowlist rejects much legitimate SQL | M2 calibration | Widen deliberately, with new red-team cases |
 | The local model is too slow or too large for 16 GB | M0 timing | Use the 7B model, or size runs to fit |
-| A free hosted model or its limits change | Missing model or constant rate limits | Configuration change; reported baseline and agent results use the local model |
+| A hosted model, its price or its limits change | Missing model, rate limits, a new price | Configuration change; the evaluation model's ID, host and price are recorded with each run ([ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md)) |
 | Scope grows toward v2 | Work not traceable to F1 to F18 | Defer it |

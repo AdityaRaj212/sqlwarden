@@ -7,16 +7,46 @@
 #   export BIRD_READER_DSN=postgresql://bird_reader:bird_reader_dev_only@127.0.0.1:54318/bird
 #   export SQLWARDEN_AUDIT_DSN=postgresql://sqlwarden_audit_writer:sqlwarden_audit_writer_dev_only@127.0.0.1:54318/sqlwarden_audit
 # and, for the hosted models (a model whose key is not set is skipped, and says so):
+#   export OPENROUTER_API_KEY=...  # openrouter.ai, with credit: the default chain pays
 #   export GROQ_API_KEY=...        # console.groq.com
 #   export GEMINI_FREE_KEY=...     # a Google AI Studio project without billing
 #   export GEMINI_PAID_KEY=...     # a separate project with billing (ADR 0024)
 
-# The default chain of ADR 0016: free hosted models first, then the local model, then
-# one cheap paid model. Hosted models are reached through one OpenAI-compatible adapter
-# (ADR 0024). Their free tiers may use prompts for training (data_use: may_train), so
-# a private data source skips them unless it opts in (design 5.2). Model IDs, limits and
-# terms change: check them before use. The order is set from M5's chain run.
+# The default chain of ADR 0027 and ADR 0028: DeepSeek V4.1 Flash first, Gemini 3.8
+# Flash when DeepSeek's repairs run out. Both are paid, through OpenRouter, each pinned to
+# one host with fallbacks off. They are labelled may_train (their hosts' terms are not
+# checked), so a private data source skips them unless it opts in (design 5.2). With this
+# chain a private source is refused: add `local` (or a checked no_training model) to the
+# chain to serve it. The local model is defined below but not in the chain (ADR 0028). Hosted models are reached through one
+# OpenAI-compatible adapter (ADR 0024). Model IDs, prices, limits and terms change:
+# check them before use. The free models below are defined but not in the chain.
 models:
+  - id: deepseek-v4.1-flash
+    provider: openai_compatible
+    base_url: https://openrouter.ai/api/v1
+    model: deepseek/deepseek-v4.1-flash-1017   # a dated version: it does not change
+    api_key_env: OPENROUTER_API_KEY
+    data_use: may_train             # the host's terms are not checked
+    tier: paid                      # $0.098 / $0.294 per million tokens (2026-12-14)
+    context_tokens: 18432           # as measured in the model comparison (ADR 0025)
+    max_output_tokens: 4096
+    reasoning_effort: low
+    temperature: null
+    seed: null
+    openrouter_hosts: [deepinfra/fp8]   # 8-bit weights; many hosts serve 4-bit
+  - id: gemini-3.8-flash-paid
+    provider: openai_compatible
+    base_url: https://openrouter.ai/api/v1
+    model: google/gemini-3.8-flash
+    api_key_env: OPENROUTER_API_KEY
+    data_use: may_train             # through a gateway; kept cautious (ADR 0027)
+    tier: paid                      # $0.75 / $3.75 per million tokens, doubling 2027-01-01
+    context_tokens: 18432
+    max_output_tokens: 4096         # thinking cannot be turned off for Gemini 3
+    reasoning_effort: low
+    temperature: null               # ignored by Gemini 3.6 and later, and to be refused
+    seed: null
+    openrouter_hosts: [google-ai-studio]
   - id: groq-free
     provider: openai_compatible
     base_url: https://api.groq.com/openai/v1
@@ -39,7 +69,9 @@ models:
     reasoning_effort: low
     temperature: null               # ignored by Gemini 3.6 and later, and to be refused
     seed: null
-  - id: local
+  - id: local                       # not in the default chain (ADR 0028). Add it for
+                                    # private sources, or to keep answering when
+                                    # OpenRouter is down; needs Ollama running.
     provider: ollama                # native API, ADR 0017
     base_url: http://127.0.0.1:11434
     model: qwen2.5-coder:7b         # pinned in M0 (docs/verification.md)
@@ -62,12 +94,13 @@ models:
     temperature: null
     seed: null
 
-chain: [groq-free, gemini-free, local, gemini-paid]
+chain: [deepseek-v4.1-flash, gemini-3.8-flash-paid]
 
 # Per-request limits and the cool-down (design 5.3, S17). These are the defaults.
 routing:
   max_model_calls: 8                # every call counts, a failed one too
-  max_paid_calls: 3
+  max_paid_calls: 7                 # a link call and 3 attempts on DeepSeek, then 3 on
+                                    # Gemini (ADR 0027); at most about $0.03 a request
   deadline_seconds: 300             # checked before each call
   cool_down_seconds: 60             # after a rate limit, unless the provider says how long
 

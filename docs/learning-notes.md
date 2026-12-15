@@ -407,3 +407,27 @@ Running the same settings on the local model alone gave 8, against the chain's 1
 ### The router only moves forward
 
 When the local model got stuck at the end of the chain, Groq had often finished its cool-down by then, but the router never goes back to an earlier model. That keeps a request simple and bounded, and the order predictable. The cost is that a request can end on the weakest model while a stronger one is free again. Going back would need a rule for how often, and it would interact with the call limits.
+
+### A weak model hides every effect
+
+On the local 7B model nothing I built made a measurable difference, not even the whole agent against a one-call prompt. That didn't mean the agent was useless. It meant the model got so few questions right (8 to 12 of 150) that there was nothing for the agent to move. On Gemini 3.8 Flash the same comparison was 109 against 70, p = 1.5 × 10⁻⁷. Before concluding "this part doesn't help", check that the setup can show a difference at all.
+
+### Know where a gain comes from
+
+The agent's 48 extra correct answers over the baseline were mostly repair: 29 were queries the allowlist rejected that the agent rewrote. So part of the "agent beats baseline" result is the agent working around my own strict safety layer. That's still a real gain for users, but it's honest to say what it is, and it points at a cheaper fix (a slightly wider allowlist) that would help the baseline too.
+
+### Hosted models are noisy, so design the experiment for it
+
+The same Gemini settings gave 109 and 109, but 10 questions flipped each way between the runs. DeepSeek flipped 11 and 13. One run can be unlucky. ADR 0026's rule: look once, at a stricter threshold (p < 0.029), stop if the two differ by 3 questions or fewer, and otherwise make a second run and compare both runs together, questions still the unit. Two looks at p < 0.05 each would give more than a 5% chance of a false "measured". The all-layers and chain runs both needed the second look, and both ended at "no measurable difference".
+
+### A cheap model first, a strong one on failure
+
+DeepSeek costs about a fifth of Gemini now and a tenth from 2027. In the chain it answers most questions, and Gemini takes over only when DeepSeek's repairs run out (22 and 28 of 150). The result was no measurably different from Gemini alone, at about a third of the cost, but slower. The catch is the wrong answers that look fine: rows came back, so nothing escalated. Escalation can only catch failures the system can see. A user retry (M6) is the only answer to the rest.
+
+### "No measurable difference" isn't "the same"
+
+The chain against Gemini was 25 against 24 over both runs. That says the tuning split can't tell them apart, not that they're identical. A small gap could still exist and only show on more questions. The held-out run in M7 is the one fixed check.
+
+### A fallback that never helps is still a cost
+
+The local model at the end of the chain was reached 11 times in 300 questions and right once. Each of those took one to two minutes, and keeping it means every install needs Ollama. Whether a component stays should depend on what it does in measurements, not on what it was meant to do. That's why ADR 0028 dropped it from the default chain. It also showed me what is lost: the only route for private data, and the only route that doesn't go through OpenRouter.

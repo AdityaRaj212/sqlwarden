@@ -2,7 +2,8 @@
 
 Each candidate in scripts/model_comparison.yaml runs alone, as a chain of one, through
 the agent with the default settings, paced to its free tier's limits
-(sqlwarden.evaluation.pacing). Stage 1 is a fixed sample of 40 tuning questions; stage
+(sqlwarden.evaluation.pacing). Paid models (tier: paid) have no daily cap; a 402 (out
+of credit) stops the run. Stage 1 is a fixed sample of 40 tuning questions; stage
 2 is all 150, for the two best of stage 1. The local reference is not run again: its
 records with the same settings already exist, and it is deterministic.
 
@@ -13,6 +14,8 @@ own time). Daily request counts shared between runs are in runs/m5/models/quota.
 
 Usage: uv run python scripts/compare_models.py run gemini-3.8-flash [--stage 2]
            [--questions 3,57 --run-id smoke]
+           [--agent all-layers|baseline --run-id <id>]   (follow-up runs, ADR 0026)
+           [--held-out --run-id <id>]                    (once, ADR 0026)
        uv run python scripts/compare_models.py report [--stage 2]
 Needs BIRD_READER_DSN, SQLWARDEN_AUDIT_DSN and each model's API key.
 """
@@ -28,6 +31,7 @@ from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 from evaluate import (
+    FULL_AGENT,
     QUESTIONS,
     ROOT,
     SOURCE,
@@ -42,16 +46,17 @@ from evaluate import (
 )
 from pydantic import BaseModel, ConfigDict
 
-from sqlwarden import agent, context
+from sqlwarden import agent, context, prompt
 from sqlwarden.audit import AuditUnavailable, PostgresAuditLog
 from sqlwarden.catalog import SchemaError
 from sqlwarden.config import AgentSettings, Config, ConfigError, ModelConfig, RoutingSettings
-from sqlwarden.evaluation.compare import mcnemar_exact
+from sqlwarden.evaluation.compare import mcnemar_exact, over_runs
 from sqlwarden.evaluation.dataset import BirdQuestion, load_questions
 from sqlwarden.evaluation.model_metrics import Price, model_metrics
 from sqlwarden.evaluation.pacing import PacedProvider, Pacing, QuotaLedger
 from sqlwarden.evaluation.runner import (
     RunStopped,
+    baseline_answers,
     chain_answers,
     evaluate,
     load_records,
@@ -72,8 +77,22 @@ RUNS = ROOT / "runs" / "m5" / "models"
 DEFAULT_AGENT = AgentSettings(
     semantic=True, linking=True, max_attempts=3, values=False, rules=False, examples=False
 )
+# Follow-up runs outside the comparison: same model, other agent settings (ADR 0025's
+# runs all use "default"). FULL_AGENT is evaluate.py's all-layers setting.
+AGENTS = {"default": DEFAULT_AGENT, "all-layers": FULL_AGENT}
+# The baseline prompt (ADR 0013) on the same model, to measure what the agent adds
+# (ADR 0026). Not an agent setting: one call, plain schema, no repair.
+BASELINE = "baseline"
 # One model and no deadline: a slow answer is measured, not cut off.
 ROUTING = RoutingSettings(deadline_seconds=None)
+
+
+def routing(model: ModelConfig) -> RoutingSettings:
+    """A paid model gets a free model's call limit. The served cap on paid calls is a cost
+    guard; in a comparison it would cut a paid model's repairs short."""
+    if model.tier == "paid":
+        return ROUTING.model_copy(update={"max_paid_calls": ROUTING.max_model_calls})
+    return ROUTING
 
 
 class _Strict(BaseModel):
@@ -142,26 +161,57 @@ def run_dir(model_id: str, stage: int, run_id: str | None = None) -> Path:
     return RUNS / (run_id or f"{model_id}-s{stage}")
 
 
-def model_config(bird: Config, model: ModelConfig) -> Config:
+def repeat_dir(model_id: str, stage: int) -> Path:
+    """The second run of a model with identical settings (ADR 0025, run-to-run noise)."""
+    return run_dir(model_id, stage, f"{model_id}-s{stage}-repeat")
+
+
+def correct_by_question(directory: Path, ids: list[int]) -> dict[int, bool] | None:
+    """The run's answers if it finished every question, else None."""
+    records = load_records(directory / "records.jsonl") if directory.exists() else {}
+    if not all(q in records for q in ids):
+        return None
+    return {q: bool(records[q]["correct"]) for q in ids}
+
+
+def model_config(bird: Config, model: ModelConfig, settings: AgentSettings) -> Config:
     return bird.model_copy(
         update={
             "models": (model,),
             "chain": (model.id,),
-            "routing": ROUTING,
-            "agent": DEFAULT_AGENT,
+            "routing": routing(model),
+            "agent": settings,
         }
     )
 
 
-def harness(c: Candidate, config: Config, stage: int, spec: Spec) -> dict[str, Any]:
-    return {
-        "harness": "model comparison: one model, agent with default settings (ADR 0025)",
+def harness(
+    c: Candidate, config: Config, stage: int, spec: Spec, agent_name: str = "default"
+) -> dict[str, Any]:
+    common = {
         "stage": stage,
         "stage1_seed": spec.stage1.seed,
         "label": c.label,
         "price": c.price.model_dump(mode="json"),
-        "agent_settings": DEFAULT_AGENT.model_dump(),
-        "routing": ROUTING.model_dump(),
+    }
+    if agent_name == BASELINE:
+        return {
+            "harness": "model comparison: one model, baseline: plain schema, one call, "
+            "no repair (ADR 0013, 0026)",
+            **common,
+            # the same hash as M3's and M4's baseline runs: the prompt is unchanged
+            "prompt_template_sha256": hashlib.sha256(prompt.TEMPLATE.encode()).hexdigest(),
+        }
+    settings = AGENTS[agent_name]
+    described = "default settings (ADR 0025)" if agent_name == "default" else agent_name
+    return {
+        "harness": f"model comparison: one model, agent with {described}",
+        "stage": stage,
+        "stage1_seed": spec.stage1.seed,
+        "label": c.label,
+        "price": c.price.model_dump(mode="json"),
+        "agent_settings": settings.model_dump(),
+        "routing": routing(c.model).model_dump(),
         "prompt_template_sha256": context.template_sha256(),
         "chars_per_token": agent.CHARS_PER_TOKEN,
         "budget_chars": agent.budget_chars(c.model),
@@ -185,14 +235,19 @@ def run(args: argparse.Namespace) -> None:
     spec = load_spec()
     c = spec.candidate(args.model)
     ids = stage_questions(spec, args.stage)
+    if args.held_out:
+        # ADR 0026: run once, after the tuning work ends; never used to choose anything
+        ids = sorted(json.loads(SPLIT.read_text())["held_out"])
     if args.questions:
         wanted = sorted({int(x) for x in args.questions.split(",")})
         if not set(wanted) <= set(ids):
-            sys.exit(f"not in stage {args.stage}: {sorted(set(wanted) - set(ids))}")
+            sys.exit(f"not in the run's questions: {sorted(set(wanted) - set(ids))}")
         ids = wanted
-    config = model_config(bird_config(bird_tables()), c.model)
+    baseline = args.agent == BASELINE
+    settings = DEFAULT_AGENT if baseline else AGENTS[args.agent]
+    config = model_config(bird_config(bird_tables()), c.model, settings)
     try:
-        layers = load_bird_layers(config)
+        layers = {} if baseline else load_bird_layers(config)
     except (SchemaError, ConfigError, DatabaseUnavailable) as exc:
         sys.exit(f"error: {exc}")
     directory = run_dir(c.model.id, args.stage, args.run_id)
@@ -202,9 +257,9 @@ def run(args: argparse.Namespace) -> None:
         "base_url": c.model.base_url,
     }
     identity = run_identity(
-        ids, config, model | c.model.model_dump(), harness(c, config, args.stage, spec)
+        ids, config, model | c.model.model_dump(), harness(c, config, args.stage, spec, args.agent)
     )
-    identity["split"] = f"tuning, stage {args.stage}"
+    identity["split"] = "held-out" if args.held_out else f"tuning, stage {args.stage}"
     identity["source_sha256"] = answering_source_sha256()
     session = {
         "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -229,8 +284,12 @@ def run(args: argparse.Namespace) -> None:
             PostgresAuditLog(config.audit.dsn()) as audit,
             connect(config.data_sources[0].dsn()) as gold,
         ):
-            answers = chain_answers(
-                config, Router(config, lambda _: provider), audit, layers, DEFAULT_AGENT
+            answers = (
+                baseline_answers(config, provider, audit)
+                if baseline
+                else chain_answers(
+                    config, Router(config, lambda _: provider), audit, layers, settings
+                )
             )
 
             def answer(q: BirdQuestion) -> Any:
@@ -270,6 +329,7 @@ def collect(spec: Spec, stage: int) -> dict[str, Any]:
         row: dict[str, Any] = {
             "id": c.model.id,
             "label": c.label,
+            "tier": c.model.tier,
             "finished": len(done),
             "of": len(ids),
         }
@@ -319,6 +379,36 @@ def collect(spec: Spec, stage: int) -> dict[str, Any]:
                     "verdict": "measured" if p < 0.05 else "no measurable difference",
                 }
             )
+    repeats = []
+    two_runs: dict[str, list[dict[int, bool]]] = {}
+    for r in complete:
+        first = correct_by_question(run_dir(r["id"], stage), ids)
+        second = correct_by_question(repeat_dir(r["id"], stage), ids)
+        if first is None or second is None:
+            continue
+        two_runs[r["id"]] = [first, second]
+        o1 = sum(first[q] and not second[q] for q in ids)
+        o2 = sum(second[q] and not first[q] for q in ids)
+        repeats.append(
+            {
+                "id": r["id"],
+                "first": sum(first.values()),
+                "repeat": sum(second.values()),
+                "only_first": o1,
+                "only_repeat": o2,
+                "p_value": round(mcnemar_exact(o1, o2), 4),
+            }
+        )
+    for pair in pairs:
+        if pair["a"] in two_runs and pair["b"] in two_runs:
+            t = over_runs(two_runs[pair["a"]], two_runs[pair["b"]], ids)
+            pair["over_two_runs"] = {
+                "more_a": t.more_a,
+                "more_b": t.more_b,
+                "ties": t.ties,
+                "p_value": round(t.p_value, 4),
+                "verdict": "measured" if t.p_value < 0.05 else "no measurable difference",
+            }
     return {
         "stage": stage,
         "questions": ids,
@@ -327,6 +417,7 @@ def collect(spec: Spec, stage: int) -> dict[str, Any]:
         "reference": reference,
         "models": rows,
         "pairs": pairs,
+        "repeats": repeats,
     }
 
 
@@ -454,23 +545,80 @@ def render_markdown(data: dict[str, Any]) -> str:
             f"{p['verdict']} |"
             for p in data["pairs"]
         ]
+    if data.get("repeats"):
+        lines += [
+            "",
+            "## Repeat runs, identical settings",
+            "",
+            "Each model's second run, against its first: the noise between runs.",
+            "",
+            "| Model | First run correct | Repeat correct | Only first | Only repeat | p |",
+            "|---|---|---|---|---|---|",
+        ]
+        lines += [
+            f"| {r['id']} | {r['first']} | {r['repeat']} | {r['only_first']} | "
+            f"{r['only_repeat']} | {r['p_value']} |"
+            for r in data["repeats"]
+        ]
+    two = [p for p in data["pairs"] if "over_two_runs" in p]
+    if two:
+        lines += [
+            "",
+            "## Between candidates, over both runs",
+            "",
+            "Per question, each model's correct runs out of two; the test counts the "
+            "questions where one model is ahead (ADR 0025).",
+            "",
+            "| A | B | A ahead | B ahead | Tied | p | Verdict |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        for p in two:
+            t = p["over_two_runs"]
+            lines.append(
+                f"| {p['a']} | {p['b']} | {t['more_a']} | {t['more_b']} | {t['ties']} | "
+                f"{t['p_value']} | {t['verdict']} |"
+            )
     lines += [
         "",
         "## Reading this",
         "",
-        "- Free tiers: latency includes the provider's queueing and is measured without "
-        "pacing waits. Cost is estimated at each model's paid list price; the runs cost "
-        "nothing.",
-        "- Groq's free plan caps a call at 8,000 tokens, so its prompts had a smaller "
-        "budget (14,880 characters against 35,840): a handicap of the free tier.",
+        *_tier_notes(data["models"]),
         "- Tokens are counted by each provider's tokenizer, so they compare only roughly. "
         "Some providers leave thinking tokens out of the output count (Gemma 4 on the "
         "Gemini API did), so cost can be too low for reasoning models.",
         "- Exact match is strict: different but correct SQL never matches.",
-        f"- With {n} questions, accuracy differences are rarely measurable (ADR 0018).",
+        f"- A difference is called measured only below p = 0.05 (ADR 0018). With {n} "
+        "questions, a gap of a few questions is not; one run's score also varies between "
+        "identical runs (see the repeat runs, where there are any).",
         "",
     ]
     return "\n".join(lines)
+
+
+def _tier_notes(models: list[dict[str, Any]]) -> list[str]:
+    finished = [m for m in models if m["finished"]]
+    free = [m["label"] for m in finished if m.get("tier", "free") == "free"]
+    paid = [m["label"] for m in finished if m.get("tier") == "paid"]
+    notes = []
+    if free:
+        notes.append(
+            f"- Free tier ({', '.join(free)}): latency includes the provider's queueing and "
+            "is measured without pacing waits. Cost is estimated at the paid list price; "
+            "these runs cost nothing."
+        )
+    if paid:
+        notes.append(
+            f"- Paid ({', '.join(paid)}): served through OpenRouter, pinned to one host each. "
+            "Cost is estimated at that host's list price; the account's actual spend, "
+            "read from OpenRouter, can differ (for example where a provider caches "
+            "repeated prompt text at a lower price)."
+        )
+    if any(m["id"] == "groq-gpt-oss-120b" for m in finished):
+        notes.append(
+            "- Groq's free plan caps a call at 8,000 tokens, so its prompts had a smaller "
+            "budget (14,880 characters against 35,840): a handicap of the free tier."
+        )
+    return notes
 
 
 def _chart(
@@ -553,7 +701,7 @@ def render_html(data: dict[str, Any]) -> str:
 <h1>Model comparison, stage {data["stage"]}: {len(data["questions"])} tuning questions</h1>
 <p class="sub">Generated {data["generated_at"]} from the run records (ADR 0025). Only runs that
 finished every question are charted.</p>
-<p class="legend"><span><i style="background:var(--cand)"></i>Candidate (free tier)</span>
+<p class="legend"><span><i style="background:var(--cand)"></i>Candidate</span>
 <span><i style="background:var(--ref)"></i>Local Qwen2.5-Coder 7B (reference)</span></p>
 <h2>Progress</h2><table><tr><th>Model</th><th>Finished</th></tr>{progress_rows}</table>
 <h2>Metrics</h2><div class="grid">{charts}</div>
@@ -570,6 +718,18 @@ def main() -> None:
     r.add_argument("--stage", type=int, choices=(1, 2), default=1)
     r.add_argument("--questions", help="a subset of the stage's questions, for a smoke run")
     r.add_argument("--run-id", help="default: <model>-s<stage>")
+    r.add_argument(
+        "--held-out",
+        action="store_true",
+        help="the 350 held-out questions instead of a stage's (ADR 0026); needs --run-id",
+    )
+    r.add_argument(
+        "--agent",
+        choices=(*AGENTS, BASELINE),
+        default="default",
+        help="agent settings, or the baseline prompt; anything but default is a follow-up "
+        "run, not part of the comparison",
+    )
     p = sub.add_parser("report")
     p.add_argument("--stage", type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
@@ -578,6 +738,10 @@ def main() -> None:
             sys.exit(
                 "--questions needs its own --run-id, so a smoke run never mixes with the real one"
             )
+        if args.held_out and not args.run_id:
+            sys.exit("--held-out needs its own --run-id")
+        if args.agent != "default" and not args.run_id:
+            sys.exit("--agent other than default needs its own --run-id")
         run(args)
     else:
         report(args)

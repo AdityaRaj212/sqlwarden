@@ -46,6 +46,9 @@ class ModelConfig(_Strict):
     timeout_seconds: float = Field(600.0, gt=0)
     api_key_env: str | None = None  # openai_compatible; None for a local server
     reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] | None = None
+    # OpenRouter only: the hosts to use, in order, with no fallback to others. One model is
+    # served by many hosts, some with compressed weights, so a run pins one (ADR 0025).
+    openrouter_hosts: tuple[str, ...] = ()
 
     def api_key(self) -> str | None:
         """Read at call time: a missing key fails that model, not the whole chain."""

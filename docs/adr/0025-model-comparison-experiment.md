@@ -1,6 +1,6 @@
 # 0025. A paced, two-stage comparison of hosted models on the tuning split
 
-- Status: Proposed
+- Status: Accepted (2026-12-15); its rule for choosing the paid model and its position in the chain is superseded by [0027](0027-default-chain-deepseek-then-gemini.md)
 - Date: 2026-12-11
 
 ## Context
@@ -75,6 +75,26 @@ A question starts only if at least 4 requests are left for the day. Otherwise th
 
 **Choosing the paid model and its position.** The model chain's ordering rule stays free, then local, then paid. The experiment ranks the candidates for the paid position, which is the only hosted position that may answer private sources, so it must have a `no_training` paid tier. Gemma 4 has no paid tier on the Gemini API, and the Nemotron models' paid terms depend on OpenRouter's provider. Those must be checked before either could take the paid position. The results may also suggest reordering the free models. That would be a new ADR superseding ADR 0016's order.
 
+## Amendments while Proposed
+
+**2026-12-13, run-to-run noise.** Flash-Lite was run twice with identical settings and scored 15 and 11 of 40. Eight questions changed between the runs (p = 0.29), and only 7 of the 40 final SQL statements were identical. The hosted models are called with their default sampling, so one 40-question run cannot rank models whose scores differ by a few questions. Stage 2 runs each of the two models **twice** on all 150 questions; the second run's directory is `<model>-s2-repeat`. Each model's repeat, tested against its first run, shows its own noise. The two models are compared per question: each model's correct runs out of two are counted, and the questions where one model is ahead go into the same exact binomial test as ADR 0018 (`compare.over_runs`; with one run each it is McNemar's test). Questions stay the unit, so a repeat is not counted as 150 new questions. Each pass is also tested on its own. Sampling stays at the providers' defaults, so the experiment measures the models as they would be served.
+
+**2026-12-14, a seventh candidate and paid access.**  Added a seventh candidate:
+
+| Candidate | Served through | Model ID | Price used, $ per 1M tokens (input / output) |
+|---|---|---|---|
+| DeepSeek V4.1 Flash 1017 | OpenRouter, paid, pinned to `deepinfra/fp8` | `deepseek/deepseek-v4.1-flash-1017` | 0.098 / 0.294 |
+| Gemini 3.8 Flash, again | OpenRouter, paid, pinned to `google-ai-studio` | `google/gemini-3.8-flash` | 0.75 / 3.75 |
+
+- **Why the dated DeepSeek version.** `deepseek-v4.1-flash-1017` is a fixed snapshot. A newer `-1214` appeared on 2026-12-14, and `deepseek-flash-latest` can change under a run.
+- **Why Gemini 3.8 Flash again.** Its free tier allows 20 requests a day and returned many HTTP 503s, so its stage 1 would end around 2026-12-17 to 20. The paid run finishes in about an hour, and it is the way stage 2 would serve the model. The paid run counts for the ranking. The free run continues at no cost and is kept as a second run of the same model.
+- **Hosts are pinned.** OpenRouter serves one model from many hosts. DeepSeek 1017 has about 60, many with 4-bit (fp4) weights, at prices about ten times apart. By default OpenRouter prefers cheap hosts and may switch between calls. Each paid entry therefore names one host and allows no fallback (`openrouter_hosts`), and every call logs the host that answered (`served_by` in `calls.jsonl`). DeepSeek uses DeepInfra's 8-bit (fp8) endpoint: a reputable host with known, not 4-bit, weights. Gemini uses Google AI Studio, the service its free entry uses. A pinned host can be down; the run then fails over to nothing, and the error is recorded like any other outage.
+- **Equal limits.** The served router allows 3 paid calls per request, a cost guard. That would cut a paid model's repairs short, so in the comparison a paid model gets the free models' limit of 8 calls.
+- **Credit.** A 402 (out of credit) stops the run instead of failing the question, which the runner would record as wrong. The key's $5 limit is the hard ceiling on spending.
+- **Data use.** Every candidate stays `may_train`: the experiment sends public BIRD questions and schemas only. The paid position's `no_training` requirement (above) is checked when a model is chosen, not here.
+- **Selection rule unchanged.** Stage 2 takes the two of the seven models with the most correct answers in stage 1, ties going to the lower cost. Stage 2 may start before the free Nemotron runs finish only if neither can reach the top two even by answering all its remaining questions correctly.
+- **Stage 2 goes through OpenRouter's paid service** for both models, pinned as above, so the two are served the same way.
+
 ## Consequences
 
 - One script reproduces the experiment, and one generates the report. The runs are resumable across days.
@@ -83,5 +103,5 @@ A question starts only if at least 4 requests are left for the day. Otherwise th
 - **It takes days, not hours.** OpenRouter's 50 requests a day gate stage 1 for the Nemotron models: about 200 requests, so about 4 to 5 days. Gemini's time depends on limits the owner reads in AI Studio.
 - **Many comparisons on one split.** One "measured" result can be chance (ADR 0018). The held-out split confirms the final choice once (M7).
 - **Exact match understates correctness.** It is reported because the owner asked for it, not used to rank.
-- **Output tokens may leave out thinking.** Gemma 4 on the Gemini API returned long `<thought>` text but reported 12 and 97 output tokens. Where a provider's count leaves out thinking tokens, which are billed, the cost estimate is too low. The report says so for each model where it applies.
+- **Output tokens may leave out thinking.** Gemma 4 on the Gemini API returned long `<thought>` text but reported 12 and 97 output tokens. Where a provider's count leaves out thinking tokens, which are billed, the cost estimate is too low. The report says so for each model where it applies. For Gemini 3.8 Flash the question is open: on the same two questions, OpenRouter reported 601 and 1,667 output tokens, against 519 and 83 from the free API (2026-12-14). Thinking length varies from run to run, so two questions cannot settle it. OpenRouter also returns each call's billed cost, so the spend of paid runs is measured from the account's credit, not estimated.
 - **Prompt budgets.** Every model except Groq gets the local reference's prompt budget (35,840 characters), so the prompts are the same. Groq's free plan refuses calls over 8,000 tokens, so its budget is 14,880 characters, a handicap of its free tier.
