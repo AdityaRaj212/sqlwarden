@@ -71,8 +71,8 @@ class RouteNote:
     """Why the request moved along the model chain (sqlwarden.router)."""
 
     model_id: str
-    action: str  # skipped, retried, left, escalated
-    reason: str  # cool_down, rate_limited, unavailable, error, attempt_limit, repeated
+    action: str  # started (a user retry), skipped, retried, left, escalated
+    reason: str  # retry, cool_down, rate_limited, unavailable, error, attempt_limit, repeated
     detail: str = ""
 
 
@@ -97,6 +97,7 @@ class Answer:
     stop_reason: StopReason | None = None
     stop_detail: str | None = None
     route: tuple[RouteNote, ...] = ()  # skips, retries, moves and escalations (design 5.3)
+    retry_of: UUID | None = None  # the request this user retry repeats (ADR 0029)
 
     @property
     def final(self) -> Attempt | None:

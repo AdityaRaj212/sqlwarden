@@ -19,6 +19,10 @@ gives one request its `Route`, which:
    deadline. Every model call counts, a failed one too; a paid model's calls count
    towards the paid limit.
 
+A user retry (ADR 0029) starts the route after the model that answered the earlier
+request, in the allowed chain as it is now: at the first model if that one is no longer
+in it, and at the same model again if it was the last. The start is a `route` event.
+
 When no model is left, the request fails with every reason. `ChainUnavailable` when all
 of them were outages (the evaluation runner waits and tries again), `ChainFailed` when one
 was a model error (recorded as the question's outcome). With a chain of one model these
@@ -32,6 +36,7 @@ configuration (S15).
 
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 from sqlwarden.answer import ModelCall, Purpose, RouteNote, call_model
@@ -59,6 +64,14 @@ class ChainFailed(ProviderError):
     """No model left, and at least one failed with a model or configuration error."""
 
 
+@dataclass(frozen=True)
+class RetryOf:
+    """The earlier request a user retry repeats, and the model that answered it."""
+
+    request_id: UUID
+    model_id: str
+
+
 class Router:
     def __init__(
         self,
@@ -72,7 +85,13 @@ class Router:
         self._providers: dict[str, Provider] = {}
         self._cool_until: dict[str, float] = {}
 
-    def start(self, source: DataSourceConfig, audit: AuditLog, request_id: UUID) -> Route:
+    def start(
+        self,
+        source: DataSourceConfig,
+        audit: AuditLog,
+        request_id: UUID,
+        retry: RetryOf | None = None,
+    ) -> Route:
         allowed = self._config.allowed_models(source)
         blocked = [m.id for m in map(self._config.model, self._config.chain) if m not in allowed]
         if blocked:
@@ -83,7 +102,10 @@ class Router:
                     detail=f"not allowed for {source.data_policy} source: {', '.join(blocked)}",
                 )
             )  # fmt: skip
-        return Route(self, allowed, audit, request_id)
+        route = Route(self, allowed, audit, request_id)
+        if retry is not None:
+            route.start_after(retry)
+        return route
 
     def provider(self, model: ModelConfig) -> Provider:
         if model.id not in self._providers:
@@ -153,6 +175,23 @@ class Route:
                 self._only_outages = False
                 self._leave(model, "error", exc)
             retried = False
+
+    def start_after(self, retry: RetryOf) -> None:
+        """Begin a user retry after the model that answered (ADR 0029)."""
+        ids = [m.id for m in self._models]
+        if not ids:
+            return  # no allowed model: the first call fails as usual
+        if retry.model_id not in ids:
+            self._index = 0
+            detail = f"{retry.model_id or 'no model'} is no longer in the chain; from the first"
+        elif ids.index(retry.model_id) + 1 < len(ids):
+            self._index = ids.index(retry.model_id) + 1
+            detail = f"after {retry.model_id}"
+        else:
+            self._index = len(ids) - 1
+            detail = f"{retry.model_id} is the last model; asked again"
+        self._why_here = f"retry of {retry.request_id} after {retry.model_id}"
+        self._record(RouteNote(ids[self._index], "started", "retry", detail))
 
     def escalate(self, reason: str) -> bool:
         """Move to the next usable model after this one's repairs ran out."""

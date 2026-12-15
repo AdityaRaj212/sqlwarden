@@ -4,6 +4,7 @@ The stacked-statement tests record how the driver behaves today, including the u
 path, so a driver or server upgrade that changes it makes these tests fail.
 """
 
+import os
 from collections.abc import Callable, Iterator
 
 import psycopg
@@ -28,10 +29,13 @@ def clean_conn(admin_conn: psycopg.Connection) -> Iterator[psycopg.Connection]:
     admin_conn.execute(f"DROP TABLE IF EXISTS {PROBE_TABLE}")
 
 
-def test_server_is_postgresql_18(admin_conn: psycopg.Connection) -> None:
+def test_server_is_the_expected_version(admin_conn: psycopg.Connection) -> None:
+    # 18 is the development server; scripts/test_versions.sh sets the version it runs on,
+    # so a run can never report a version it did not test.
+    major = int(os.environ.get("SQLWARDEN_TEST_PG_MAJOR", "18"))
     row = admin_conn.execute("SHOW server_version_num").fetchone()
     assert row is not None
-    assert 180000 <= int(row[0]) < 190000
+    assert major * 10000 <= int(row[0]) < (major + 1) * 10000
 
 
 def test_simple_protocol_runs_every_statement(clean_conn: psycopg.Connection) -> None:

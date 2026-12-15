@@ -72,7 +72,7 @@ from sqlwarden.context import (
 )
 from sqlwarden.linker import link
 from sqlwarden.prompt import extract_sql
-from sqlwarden.router import RequestLimitReached, Router
+from sqlwarden.router import RequestLimitReached, RetryOf, Router
 from sqlwarden.safety.pipeline import Attempt
 from sqlwarden.schema_info import quote_name
 from sqlwarden.semantic import SemanticLayer
@@ -104,6 +104,7 @@ def answer(
     evidence: str | None = None,
     entry_point: str = "cli",
     settings: AgentSettings | None = None,
+    retry: RetryOf | None = None,
 ) -> Answer:
     settings = settings or config.agent
     source = config.data_source(source_name)
@@ -111,8 +112,13 @@ def answer(
     if layer.source != source.name:
         raise ValueError(f"semantic layer of {layer.source!r} given for {source.name!r}")
     request_id = uuid4()
-    audit.write(RequestRecord(request_id, entry_point, source.name, question, config.config_hash()))
-    route = router.start(source, audit, request_id)
+    retry_of = retry.request_id if retry else None
+    audit.write(
+        RequestRecord(
+            request_id, entry_point, source.name, question, config.config_hash(), retry_of
+        )
+    )
+    route = router.start(source, audit, request_id, retry)
 
     calls: list[ModelCall] = []
     attempts: list[Attempt] = []
@@ -216,6 +222,7 @@ def answer(
         stop_reason=stop,
         stop_detail=stop_detail,
         route=tuple(route.events),
+        retry_of=retry_of,
     )
 
 

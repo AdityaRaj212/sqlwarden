@@ -1,6 +1,6 @@
 # Build plan
 
-Status: **approved, Phase 2** (2026-12-04). M0 to M5 are complete (see [verification.md](verification.md)). M4b was added and approved on 2026-12-09, with ADRs 0018 to 0020 (0020 superseded by 0021, approved the same day), and completed on 2026-12-10 with ADRs 0022 and 0023. M5 started on 2026-12-10 with [ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md); its code is built, and the first chain run (free tiers only) was made on 2026-12-11. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05. M6b was dropped on 2026-12-14 at the owner's decision; its measurements moved into M5's close-out ([ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md), accepted 2026-12-15). M5 was completed on 2026-12-15.
+Status: **approved, Phase 2** (2026-12-04). M0 to M5 are complete (see [verification.md](verification.md)). M4b was added and approved on 2026-12-09, with ADRs 0018 to 0020 (0020 superseded by 0021, approved the same day), and completed on 2026-12-10 with ADRs 0022 and 0023. M5 started on 2026-12-10 with [ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md); its code is built, and the first chain run (free tiers only) was made on 2026-12-11. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05. M6b was dropped on 2026-12-14 at the owner's decision; its measurements moved into M5's close-out ([ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md), accepted 2026-12-15). M5 was completed on 2026-12-15. M6 was completed on 2026-12-15, with [ADR 0029](adr/0029-user-retry-with-a-signed-token.md) (user retry).
 
 Based on [requirements.md](requirements.md), [design.md](design.md) and the records in [adr/](adr/).
 
@@ -209,6 +209,14 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 
 ## M6: Onboarding, API and packaging
 
+**Status:** complete (2026-12-15). Results are in [verification.md](verification.md#m6-onboarding-api-and-packaging). Built as planned, with these additions:
+- the user retry promised by [ADR 0027](adr/0027-default-chain-deepseek-then-gemini.md), as a signed token ([ADR 0029](adr/0029-user-retry-with-a-signed-token.md)): `POST /v1/retry` and `sqlwarden retry`;
+- column grants for excluded columns in `role-sql`, so the role itself cannot read them;
+- `sqlwarden audit-setup`, which Compose runs to prepare its own audit database;
+- a made-up sample database (`deploy/sample/bookshop.sql`) for the guide's first run.
+
+The guide was followed step by step on a fresh sample database, through the default chain. `doctor` refused the over-privileged setups in its tests and live. The full suite passed on PostgreSQL 15, 16, 17 and 18.
+
 **Goal:** a team can connect its own database without changing code.
 
 **Tasks**
@@ -292,6 +300,26 @@ A question runs end to end in M1. The baseline is measured in M3, before the age
 **Test plan:** API contract tests, and a manual walkthrough.
 
 **New dependencies:** Streamlit.
+
+## TODO
+
+Open items that are not yet a milestone task. Each is decided by the owner and, where it changes a decision, recorded in an ADR.
+
+- **Widen the allowlist for valid PostgreSQL it rejects** (added 2026-12-15, before M7). The allowlist denies by default and was calibrated on the tuning split's gold SQL ([ADR 0007](adr/0007-sql-allowlist-and-regenerated-sql.md)). On Gemini 3.8 Flash it rejected valid, read-only PostgreSQL the models write naturally:
+  - the `~` regex operator, which sqlglot names `REGEXP_LIKE`;
+  - `DENSE_RANK`;
+  - `FETCH FIRST ... WITH TIES`;
+  - `LEFT`;
+  - `regexp_split_to_table`.
+
+  This cost 42 of the 150 baseline answers. It costs the agent repair attempts, and some answers for both chain models (verification.md, M5). Most of the agent's measured gain over the baseline (29 of 48 questions) is repair working around these rejections.
+
+  The work:
+  - write a new ADR listing each addition and why it is read-only and safe;
+  - add red-team cases for each, such as a regex that is too costly, which the statement timeout must stop;
+  - measure again by ADR 0026's rule.
+
+  Decide before the M7 held-out runs, so the final numbers describe what ships. A change after the tuning runs also means the M7 full-set figure needs the tuning questions run again (about $4 at the 2027 price).
 
 ## Traceability
 

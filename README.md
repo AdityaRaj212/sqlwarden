@@ -2,7 +2,7 @@
 
 Text-to-SQL analytics agent with defense-in-depth safety, a BIRD benchmark harness and a red-team suite (Python, FastAPI, PostgreSQL).
 
-**Status: early build (milestones M0 to M5 of 8 complete).** A question can be asked from the command line against one configured data source, and an agent answers it: it picks the relevant tables, writes SQL from a semantic layer (descriptions, keys and sample values), and repairs failed attempts. The safety layers are complete and attacked by a red-team suite of fixed hostile SQL. A request is recorded in an audit log before anything runs, and nothing runs if it cannot be. An evaluation harness scores questions on BIRD Mini-Dev the way the official scorer does; the baseline, the agent and its ablations have been measured on the tuning split. A configurable model chain, within a per-source data policy that also allows private sources, tries DeepSeek V4.1 Flash first and moves to Gemini 3.8 Flash when DeepSeek's repairs run out. On the tuning split it scored no measurably differently from Gemini alone, at about a third of the cost. With Gemini 3.8 Flash as the evaluation model, the agent is measurably better than a plain one-call baseline (109 against 70 of 150 tuning questions). Held-out results are planned for M7. The API is still planned.
+**Status: early build (milestones M0 to M6 of 8 complete).** A question can be asked from the command line or over an HTTP API, against any configured PostgreSQL data source, and an agent answers it: it picks the relevant tables, writes SQL from a semantic layer (descriptions, keys and sample values), and repairs failed attempts. The safety layers are complete and attacked by a red-team suite of fixed hostile SQL. A request is recorded in an audit log before anything runs, and nothing runs if it cannot be. An evaluation harness scores questions on BIRD Mini-Dev the way the official scorer does; the baseline, the agent and its ablations have been measured on the tuning split. A configurable model chain, within a per-source data policy that also allows private sources, tries DeepSeek V4.1 Flash first and moves to Gemini 3.8 Flash when DeepSeek's repairs run out. On the tuning split it scored no measurably differently from Gemini alone, at about a third of the cost. With Gemini 3.8 Flash as the evaluation model, the agent is measurably better than a plain one-call baseline (109 against 70 of 150 tuning questions). A team can connect its own database by following [the onboarding guide](docs/onboarding.md): Docker Compose brings up the API with its own audit database, and a safety check refuses a source whose role has more than read access. There is no authentication. Held-out results are planned for M7.
 
 ## Goal
 
@@ -15,11 +15,11 @@ The intended scope of v1. Items marked *(partly built)* exist in a first form; e
 ### Must
 
 - Semantic layer *(built: `sqlwarden init` drafts it from the catalog, with a value index of short text columns; hand-edited overrides; checked against the configuration and the database)*
-- Model chain with fallback, with a per-database data policy *(built: the default chain is DeepSeek V4.1 Flash, then Gemini 3.8 Flash; Groq, the Gemini API and a local model through Ollama are also supported in configuration; a user retry is planned for M6)*
-- Connect any PostgreSQL database through one configuration file and setup checks
+- Model chain with fallback, with a per-database data policy *(built: the default chain is DeepSeek V4.1 Flash, then Gemini 3.8 Flash; Groq, the Gemini API and a local model through Ollama are also supported in configuration; a user who doubts an answer can retry it on the next model)*
+- Connect any PostgreSQL database through one configuration file and setup checks *(built: `role-sql`, `init`, `doctor`, an HTTP API and Docker Compose; see [onboarding](docs/onboarding.md))*
 - Agent loop with schema linking and self-repair *(built: linking with foreign-key expansion and fallback; up to 3 attempts)*
 - Safety layers:
-  - read-only database role *(built: generated role SQL, read-only transaction)*
+  - read-only database role *(built: generated role SQL, column grants for excluded columns, read-only transaction; `doctor` refuses an over-privileged role)*
   - statement timeout *(built)*
   - sqlglot single-SELECT allowlist *(built: deny by default, calibrated on the tuning split)*
   - EXPLAIN cost limit *(built)*
@@ -50,11 +50,11 @@ The intended scope of v1. Items marked *(partly built)* exist in a first form; e
 
 ## Stack
 
-Python, PostgreSQL, sqlglot, psycopg, Pydantic, httpx; FastAPI is planned. Hosted models are called through their OpenAI-compatible endpoints with httpx ([ADR 0024](docs/adr/0024-one-openai-compatible-adapter-for-hosted-models.md)). The default chain ([ADR 0027](docs/adr/0027-default-chain-deepseek-then-gemini.md)) is DeepSeek V4.1 Flash, then Gemini 3.8 Flash, both paid through OpenRouter with each host pinned. A local model through Ollama, free Groq and Gemini tiers and a paid Gemini Flash-Lite are defined in the example configuration but are not in the chain ([ADR 0028](docs/adr/0028-local-model-out-of-the-default-chain.md)). Evaluated on BIRD Mini-Dev (PostgreSQL), with Gemini 3.8 Flash as the evaluation model ([ADR 0026](docs/adr/0026-evaluation-model-and-follow-up-runs.md)); the M3 to M4b runs used a pinned local model. Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
+Python, PostgreSQL, sqlglot, psycopg, Pydantic, httpx, FastAPI with Uvicorn, Docker Compose for deployment. Hosted models are called through their OpenAI-compatible endpoints with httpx ([ADR 0024](docs/adr/0024-one-openai-compatible-adapter-for-hosted-models.md)). The default chain ([ADR 0027](docs/adr/0027-default-chain-deepseek-then-gemini.md)) is DeepSeek V4.1 Flash, then Gemini 3.8 Flash, both paid through OpenRouter with each host pinned. A local model through Ollama, free Groq and Gemini tiers and a paid Gemini Flash-Lite are defined in the example configuration but are not in the chain ([ADR 0028](docs/adr/0028-local-model-out-of-the-default-chain.md)). Evaluated on BIRD Mini-Dev (PostgreSQL), with Gemini 3.8 Flash as the evaluation model ([ADR 0026](docs/adr/0026-evaluation-model-and-follow-up-runs.md)); the M3 to M4b runs used a pinned local model. Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
 
 ## Development
 
-What exists so far (milestones M0 to M5): a development database, scripts that download and load BIRD Mini-Dev, a fixed evaluation split, a local-model check, `sqlwarden init`, which drafts a data source's semantic file, `sqlwarden ask`, which answers one question about one data source with the agent and the configured model chain, the complete safety pipeline with an audit log, a red-team suite of fixed hostile SQL, and an evaluation harness with measured baseline, agent and ablation runs. There is no API yet.
+What exists so far (milestones M0 to M6): a development database, scripts that download and load BIRD Mini-Dev, a fixed evaluation split, a local-model check, `sqlwarden init`, which drafts a data source's semantic file, `sqlwarden ask`, which answers one question about one data source with the agent and the configured model chain, `role-sql` and `doctor` for connecting a source safely, an HTTP API (`sqlwarden serve`) and a Docker Compose deployment, the complete safety pipeline with an audit log, a red-team suite of fixed hostile SQL, and an evaluation harness with measured baseline, agent and ablation runs.
 
 Requirements: [uv](https://docs.astral.sh/uv/) and Docker.
 
@@ -62,6 +62,7 @@ Requirements: [uv](https://docs.astral.sh/uv/) and Docker.
 uv sync                          # Python 3.14 environment from uv.lock
 docker compose up -d --wait      # PostgreSQL 18.7 on 127.0.0.1:54318 (development only)
 uv run pytest                    # tests, including the red-team suite; database tests need the container
+scripts/test_versions.sh         # the suite on PostgreSQL 15, 16, 17 and 18 (compose profile `versions`)
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
 
@@ -124,6 +125,25 @@ Known limits of the chain, measured on the tuning split ([verification.md](docs/
 - The allowlist rejects some valid PostgreSQL (the `~` regex operator, `DENSE_RANK`, `FETCH FIRST ... WITH TIES`, `LEFT`). Repair usually rewrites the query, but the strictness costs attempts and some answers.
 
 The limits were chosen from measurements of the tuning split's gold SQL ([verification.md](docs/verification.md#m2-safety-pipeline)).
+
+If an answer looks wrong, `ask` prints a retry command (it needs `SQLWARDEN_RETRY_KEY`, at least 32 characters). `sqlwarden retry <token>` asks the same question on the next model of the chain, or on the same model if it was the last. The token is signed, so a retry cannot change the question or choose a model, and the audit log links the retry to the request it repeats ([ADR 0029](docs/adr/0029-user-retry-with-a-signed-token.md)).
+
+### Connecting a data source and serving the API
+
+The full walk-through, with Docker Compose and a sample database, is [docs/onboarding.md](docs/onboarding.md). The commands:
+
+```bash
+uv run sqlwarden role-sql superhero --config sqlwarden.example.yaml   # SQL for the read-only role, for an administrator
+uv run sqlwarden doctor --config sqlwarden.example.yaml               # the safety check on every source
+uv run sqlwarden serve --config sqlwarden.example.yaml                # the API on 127.0.0.1:8000
+curl -s http://127.0.0.1:8000/v1/ask -H 'content-type: application/json' \
+    -d '{"source": "superhero", "question": "Which publisher has the most superheroes?"}'
+```
+
+- `role-sql` prints the role's SQL and runs nothing. A table with excluded columns is granted column by column, so the role cannot read them.
+- `doctor` refuses a source whose role is a superuser, has a risky attribute or predefined role, belongs to another role, owns anything, can write or create, can reach the audit database or read an excluded column, or whose server is older than PostgreSQL 15. Weaker findings are warnings. `ask` runs the role part before each question; `serve` checks every source at startup and keeps a refused one out of service while the others serve.
+- The API has `GET /v1/health`, `GET /v1/sources`, `POST /v1/ask` and `POST /v1/retry`. A request may carry only a source name, a question and an optional hint; any other field, such as a model or a connection string, is refused with 422. A rejected or failed query is an answer with its reason; an HTTP error means no answer could be made. Every field and error is in the [API reference](docs/api.md).
+- There is no authentication (ADR 0015). `serve` listens on 127.0.0.1 unless told otherwise, and warns when told otherwise.
 
 ### Checks behind the safety layers
 
@@ -191,9 +211,11 @@ The agent's advantage over the baseline comes mostly from repair: 29 of the 48 q
 
 - [Requirements](docs/requirements.md) (approved)
 - [System design](docs/design.md) (approved)
+- [Onboarding: connecting a database](docs/onboarding.md)
+- [HTTP API reference](docs/api.md)
 - [Architecture decision records](docs/adr/) (all approved)
 - [Build plan](docs/plan.md) (approved)
-- [Verification of assumptions, safety measurements and evaluation results](docs/verification.md) (M0, M2, M3, M4, M4b, M5; M1's check is in ADR 0017)
+- [Verification of assumptions, safety measurements and evaluation results](docs/verification.md) (M0, M2, M3, M4, M4b, M5, M6; M1's check is in ADR 0017)
 - [Learning notes](docs/learning-notes.md)
 - Contributor and agent conventions: [CLAUDE.md](CLAUDE.md)
 
@@ -210,7 +232,7 @@ The agent's advantage over the baseline comes mostly from repair: 29 of the 48 q
   - [x] M4: Semantic layer and agent
   - [x] M4b: Measured accuracy work
   - [x] M5: Model chain and data policy
-  - [ ] M6: Onboarding, API and packaging
+  - [x] M6: Onboarding, API and packaging
   - [ ] M7: Live attacks and final results
   - [ ] M8: Streamlit UI (could)
 

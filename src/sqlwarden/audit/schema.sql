@@ -9,8 +9,11 @@ CREATE TABLE IF NOT EXISTS audit_request (
     entry_point text NOT NULL,          -- cli, api, evaluation, redteam
     data_source text NOT NULL,
     question    text NOT NULL,
-    config_hash text NOT NULL           -- sha256 of the loaded configuration
+    config_hash text NOT NULL,          -- sha256 of the loaded configuration
+    retry_of    uuid                    -- a user retry: the request it repeats (ADR 0029)
 );
+-- Added in M6. Running this file again upgrades an older audit database.
+ALTER TABLE audit_request ADD COLUMN IF NOT EXISTS retry_of uuid;
 
 CREATE TABLE IF NOT EXISTS audit_event (
     event_id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

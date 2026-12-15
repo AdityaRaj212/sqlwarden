@@ -17,8 +17,8 @@
 # one host with fallbacks off. They are labelled may_train (their hosts' terms are not
 # checked), so a private data source skips them unless it opts in (design 5.2). With this
 # chain a private source is refused: add `local` (or a checked no_training model) to the
-# chain to serve it. The local model is defined below but not in the chain (ADR 0028). Hosted models are reached through one
-# OpenAI-compatible adapter (ADR 0024). Model IDs, prices, limits and terms change:
+# chain to serve it. The local model is defined below but not in the chain (ADR 0028).
+# Hosted models are reached through one OpenAI-compatible adapter (ADR 0024). Model IDs, prices, limits and terms change:
 # check them before use. The free models below are defined but not in the chain.
 models:
   - id: deepseek-v4.1-flash

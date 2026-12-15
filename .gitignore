@@ -46,3 +46,7 @@ htmlcov/
 .idea/
 .vscode/
 .DS_Store
+
+# Deployment files with secrets or data (deploy/compose.yaml; .env is covered above)
+/deploy/sources.env
+/deploy/semantic/

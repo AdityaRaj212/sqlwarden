@@ -1,0 +1,121 @@
+# sqlwarden with its own audit database (M6; design 9; ADR 0009, ADR 0015).
+# Step by step: docs/onboarding.md. Run every command from the repository root with
+#   docker compose -f deploy/compose.yaml ...
+#
+# Services:
+# - audit-db     PostgreSQL for the audit log only. It is on an internal network: no
+#                published port and no way out, and only sqlwarden can reach it.
+# - audit-setup  runs once before sqlwarden starts: creates or upgrades the audit tables
+#                and the insert-only writer role (`sqlwarden audit-setup`).
+# - sqlwarden    the HTTP API, published on the host's loopback address only. There is
+#                no authentication in v1 (ADR 0015): do not publish it more widely.
+# - sample-db    optional (profile `sample`): a small made-up bookshop database to try
+#                sqlwarden on before connecting your own.
+#
+# Nothing is created on your own database server except the read-only role that
+# `sqlwarden role-sql` prints for an administrator to review and run.
+#
+# Files in deploy/, none of them committed:
+# - .env           settings of this file: passwords of the audit database, the retry key
+# - sources.env    passed to sqlwarden only: data-source connection strings, model keys
+# - sqlwarden.yaml the configuration (mounted read-only)
+# - semantic/      the semantic files that `sqlwarden init` writes and you review
+name: sqlwarden-deploy
+
+x-sqlwarden-image: &image
+  image: sqlwarden:local
+  build:
+    context: ..
+    dockerfile: Dockerfile
+
+x-audit-dsns:
+  # Letters and digits only in these passwords: they are placed inside a URL.
+  writer: &writer-dsn postgresql://sqlwarden_audit_writer:${SQLWARDEN_AUDIT_WRITER_PASSWORD:?set it in deploy/.env}@audit-db:5432/sqlwarden_audit
+  admin: &admin-dsn postgresql://postgres:${SQLWARDEN_AUDIT_ADMIN_PASSWORD:?set it in deploy/.env}@audit-db:5432/sqlwarden_audit
+
+services:
+  audit-db:
+    # The same pinned server as development (ADR 0003).
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${SQLWARDEN_AUDIT_ADMIN_PASSWORD:?set it in deploy/.env}
+      POSTGRES_DB: sqlwarden_audit
+    volumes:
+      - audit-data:/var/lib/postgresql
+    networks: [audit]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sqlwarden_audit"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  audit-setup:
+    <<: *image
+    command: ["audit-setup"]
+    environment:
+      SQLWARDEN_AUDIT_ADMIN_DSN: *admin-dsn
+      SQLWARDEN_AUDIT_DSN: *writer-dsn
+    volumes:
+      - ./sqlwarden.yaml:/srv/sqlwarden.yaml:ro
+    networks: [audit]
+    depends_on:
+      audit-db:
+        condition: service_healthy
+    restart: "no"
+
+  sqlwarden:
+    <<: *image
+    # The image runs as uid 10001. On Linux, set SQLWARDEN_UID and SQLWARDEN_GID in .env
+    # to your own (id -u, id -g), so `init` can write into deploy/semantic/.
+    user: "${SQLWARDEN_UID:-10001}:${SQLWARDEN_GID:-10001}"
+    env_file:
+      - sources.env
+    environment:
+      SQLWARDEN_AUDIT_DSN: *writer-dsn
+      SQLWARDEN_RETRY_KEY: ${SQLWARDEN_RETRY_KEY:?set it in deploy/.env}
+    volumes:
+      - ./sqlwarden.yaml:/srv/sqlwarden.yaml:ro
+      - ./semantic:/srv/semantic
+    ports:
+      - "127.0.0.1:${SQLWARDEN_PORT:-8000}:8000"
+    # `audit` to write the log; `default` to reach data sources and model providers.
+    networks: [audit, default]
+    extra_hosts:
+      # A database on this machine is reachable as host.docker.internal, on Linux too.
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      audit-setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+  sample-db:
+    profiles: [sample]
+    image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${SQLWARDEN_SAMPLE_ADMIN_PASSWORD:-sample_admin_dev_only}
+      POSTGRES_DB: bookshop
+    volumes:
+      - ./sample/bookshop.sql:/docker-entrypoint-initdb.d/bookshop.sql:ro
+      - sample-data:/var/lib/postgresql
+    networks: [default]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d bookshop"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+networks:
+  audit:
+    internal: true
+
+volumes:
+  audit-data:
+  sample-data:

@@ -431,3 +431,37 @@ The chain against Gemini was 25 against 24 over both runs. That says the tuning 
 ### A fallback that never helps is still a cost
 
 The local model at the end of the chain was reached 11 times in 300 questions and right once. Each of those took one to two minutes, and keeping it means every install needs Ollama. Whether a component stays should depend on what it does in measurements, not on what it was meant to do. That's why ADR 0028 dropped it from the default chain. It also showed me what is lost: the only route for private data, and the only route that doesn't go through OpenRouter.
+
+## M6: onboarding, API and packaging
+
+### Check privileges, don't trust a role's name
+
+A team gives sqlwarden a role and says it's read-only. `doctor` doesn't take their word for it: it asks PostgreSQL what the role can actually do. That means attributes (superuser, create role, bypass row security), memberships, ownership, write and create privileges, and whether it can reach the audit database. One detail that surprised me: `SET ROLE` needs only membership, not inheritance. So a `NOINHERIT` role that belongs to a powerful role can still become it, and the check uses `pg_has_role(..., 'MEMBER')`, not `'USAGE'`.
+
+### SQL doesn't short-circuit
+
+My first sequence check was `relkind = 'S' AND has_sequence_privilege(...)`. It crashed on tables, because SQL may evaluate either side of an `AND` first. A `CASE WHEN relkind = 'S' THEN ... END` is the way to guarantee the order. In Python `and` stops early; in SQL it's not promised.
+
+### Enforce an exclusion with privileges, not only with prompts
+
+Before M6, an excluded column was just left out of the prompt. But the model can still write `SELECT email`, and the role could run it. Now `role-sql` grants such a table column by column, so the database refuses the column. The column list is built inside a `DO` block when the administrator runs it, so `role-sql` still needs no connection. `doctor` refuses the source if the column is readable anyway, for example after someone runs `GRANT SELECT ON customers`. I saw exactly that happen live and the role SQL repair it.
+
+### A test caught the safety check breaking a boundary
+
+The first version of `doctor` ran its catalog queries with `conn.execute`. A boundary test that only lets the executor run statements failed. The fix was to send them through `run_query`, so they also run read-only and under the timeouts. Tests about structure, not behaviour, catch the shortcut you take when you're in a hurry.
+
+### The API is thin on purpose
+
+The endpoints validate, call the same `answer()` as the command line, and shape the result. There's no logic of their own, so what the evaluation measured is what the API serves. Pydantic's `extra="forbid"` turns "a request can't choose a model" (S15) into a 422 for any unknown field, instead of a rule someone has to remember.
+
+### Stateless retry with a signed token
+
+To retry "on the next model", the server must know which model answered last time. It keeps no state, and the audit role can't read the log back. So the answer carries an HMAC-signed token holding the source, question, hint, answering model and an expiry. The server only trusts a token whose signature matches, so a client can't change the question or pick a model. It's signed, not encrypted: anyone holding the token can read the question. The tradeoff against keeping it in memory is a key to manage; without one, a restart ends every open retry. At the last model the retry asks the same model again, because hosted models answer differently from run to run.
+
+### Least privilege in Compose too
+
+The audit database sits on an `internal` network: no published port, no way out, and only sqlwarden can reach it. The admin password goes only to the database and the one-shot setup service. The API is published on 127.0.0.1 only, since there's no authentication. Two env files keep it that way: compose settings in `.env`, and the source DSNs and model keys in `sources.env`, which only sqlwarden gets.
+
+### Supported means tested
+
+"Supports PostgreSQL 15 to 18" is a claim, so the whole suite runs against each version (`scripts/test_versions.sh`). A test that pinned the server to 18 was the first failure. It now checks the version the run says it's testing, so a run can't report a version it didn't test.

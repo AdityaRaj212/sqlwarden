@@ -1197,3 +1197,101 @@ both stage-2 models, the close-out runs and the smoke runs.
 - The allowlist rejects some valid PostgreSQL: `~`, `DENSE_RANK`, `FETCH ... WITH TIES`,
   `LEFT` and `regexp_split_to_table`. Widening it would need a new ADR and new red-team
   cases. It is an open question for the owner before M7.
+
+## M6: onboarding, API and packaging
+
+M6 was built and closed on 2026-12-15. This section records what was checked: the safety
+check, the API, the user retry, the Compose deployment followed from the guide on a fresh
+database, and the test suite on each supported PostgreSQL version. No evaluation run was
+made; M6 does not change how a question is answered.
+
+### The safety check (S16)
+
+`tests/test_doctor.py` builds a scratch role with `role-sql`'s own SQL, adds one wrong
+grant per case, and checks that `doctor` refuses it:
+- superuser, CREATEROLE, CREATEDB, REPLICATION, BYPASSRLS;
+- a server older than PostgreSQL 15 (refused) or newer than 18 (a warning), on the
+  version number;
+- membership in `pg_read_all_data`, `pg_write_all_data` or `pg_execute_server_program`,
+  and in an ordinary role, which a NOINHERIT role can still use through `SET ROLE`;
+  membership in `pg_monitor` is a warning;
+- ownership of the tables, INSERT, UPDATE, DELETE or TRUNCATE on a table, UPDATE on a
+  sequence;
+- CREATE on the database or the schema;
+- CONNECT to the audit database;
+- SELECT on an excluded column, and an unreadable configured table.
+
+The role exactly as `role-sql` makes it is usable, with a warning when PUBLIC still has
+TEMPORARY. Live, on 2026-12-15:
+- BIRD's `superhero` source: usable, with one warning, because its role can read the
+  65 tables of the other BIRD databases.
+- The sample database through Compose: usable. After `GRANT SELECT ON shop.customers`,
+  `doctor` refused it, naming `customers.email`. Running the role SQL again made it
+  usable.
+
+### API and user retry
+
+`tests/test_api.py` (22 tests) covers:
+- answers with rows, a rejection as an answer, unknown request fields refused (422),
+  an unknown source (404), a refused source (409) while the other source keeps serving,
+  the audit log down (503) and no model left (502);
+- the retry: the next model, the last model asked again, the link in the audit log, and
+  a changed, foreign or garbage token refused (400). A retry body with anything but the
+  token is refused (422).
+
+`tests/test_retry.py` (27 tests) covers the token (tampering with each field, another
+key, malformed input, expiry at exactly 24 hours, the key from the environment) and
+where a retry starts in the chain, including under a private source's policy.
+
+### The onboarding guide, followed on a fresh database
+
+On 2026-12-15 [onboarding.md](onboarding.md) was followed step by step with a new
+`deploy/.env`, `deploy/sources.env` and `deploy/sqlwarden.yaml`, on the sample bookshop
+database (made up, not BIRD), with the default chain through OpenRouter:
+- `role-sql` piped into `psql` created the role. `customers` was granted column by
+  column without `email`. `init` sampled 13 columns, not `email`.
+- `up -d --wait` started the audit database, ran `audit-setup` and served the API.
+  `/v1/health` reported 1 usable source and 0 refused.
+- "Which author has sold the most books, counting quantity?": DeepSeek answered Hugo
+  Ferrant, the same as a direct query as the administrator (23 copies, ahead of 22 and
+  21). The retry with its token went to Gemini 3.8 Flash and gave the same answer.
+  `audit_request` held both, the second with `retry_of` set.
+- From the command line, "How many orders were cancelled?" gave 3, which is correct, and
+  `sqlwarden retry` sent it to Gemini, which also gave 3.
+- A request naming a model was refused (422). A bad token was refused (400).
+
+The image is 317 MB and runs as uid and gid 10001. The stack, its volumes and the
+settings files, which held a copy of the OpenRouter key, were removed afterwards.
+
+### PostgreSQL versions
+
+`scripts/test_versions.sh` runs the suite against each version: 15 to 17 from the
+`versions` profile of `compose.yaml`, each started fresh, and 18 on the development
+server. Tests that need BIRD loaded (4) or call a model (2) are left out on every
+version. Results of the run on 2026-12-15 (`runs/m6/versions.txt`):
+
+| Server | Result |
+|--------|--------|
+| PostgreSQL 15.20 | 904 passed |
+| PostgreSQL 16.16 | 904 passed |
+| PostgreSQL 17.12 | 904 passed |
+| PostgreSQL 18.7 | 904 passed |
+
+The first run found one failure on 15 and 17: a test that pinned the server to 18. It
+now checks the version the run names (`SQLWARDEN_TEST_PG_MAJOR`).
+
+### Tests
+
+On the development server (PostgreSQL 18.7) the 4 tests that need BIRD also passed, so
+the full suite there is 908 tests, plus 2 that call a real model only on request. ruff
+and mypy are clean.
+
+### Limits
+
+- There is no authentication or TLS. The Compose file publishes the API on the host's
+  loopback address only.
+- The guide's "Private data" options are described but not tested through Compose: a
+  local model reached from the container, and a `no_training` model in the default chain.
+- The Compose setup was run on macOS with Docker Desktop only. The Linux notes (user
+  and group IDs, `host-gateway`) follow Docker's documentation and were not run.
+- Retry tokens are signed, not encrypted: a token shows its question to whoever holds it.

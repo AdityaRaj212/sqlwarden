@@ -6,6 +6,11 @@ setup scripts and tests run them with their own administrator connection.
 
 Every statement is idempotent, so running the list again repairs a drifted role.
 Passwords are not part of the output; the administrator sets them separately.
+
+A table with excluded columns (design 6) is granted column by column, every column but
+the excluded ones, so the role cannot read them at all; the safety check refuses a role
+that can (sqlwarden.doctor). The columns are listed by the database when the
+administrator runs the statements, so generating them needs no connection.
 """
 
 from psycopg import sql
@@ -20,8 +25,14 @@ def read_only_role_sql(
     tables: tuple[str, ...],
     limits: Limits,
     connection_limit: int = 10,
+    exclude_columns: tuple[str, ...] = (),
 ) -> list[sql.Composed]:
     r = sql.Identifier(role)
+    excluded: dict[str, list[str]] = {}
+    for entry in exclude_columns:
+        table, _, column = entry.partition(".")
+        excluded.setdefault(table, []).append(column)
+    whole = tuple(t for t in tables if t not in excluded)
     settings = {
         # A second line behind the missing privileges: sessions start read-only.
         "default_transaction_read_only": "on",
@@ -54,11 +65,53 @@ def read_only_role_sql(
         sql.SQL("GRANT USAGE ON SCHEMA {schema} TO {role}").format(
             schema=sql.Identifier(schema), role=r
         ),
-        sql.SQL("GRANT SELECT ON {tables} TO {role}").format(
-            tables=sql.SQL(", ").join(sql.Identifier(schema, t) for t in tables), role=r
+    ]
+    if whole:
+        statements.append(
+            sql.SQL("GRANT SELECT ON {tables} TO {role}").format(
+                tables=sql.SQL(", ").join(sql.Identifier(schema, t) for t in whole), role=r
+            )
+        )
+    for table in tables:
+        if table in excluded:
+            statements += _column_grants(role, schema, table, excluded[table])
+    return statements
+
+
+def _column_grants(role: str, schema: str, table: str, columns: list[str]) -> list[sql.Composed]:
+    """Every column of the table except `columns`.
+
+    A whole-table grant covers every column, so it is revoked first; a column grant from
+    an earlier run on an excluded column is revoked too. Then a DO block grants the
+    remaining columns, listed from pg_attribute when the administrator runs it.
+    """
+    r = sql.Identifier(role)
+    target = sql.Identifier(schema, table)
+    qualified = f"{_quote(schema)}.{_quote(table)}"
+    return [
+        sql.SQL("REVOKE SELECT ON {table} FROM {role}").format(table=target, role=r),
+        sql.SQL("REVOKE SELECT ({columns}) ON {table} FROM {role}").format(
+            columns=sql.SQL(", ").join(map(sql.Identifier, columns)), table=target, role=r
+        ),
+        sql.SQL(
+            "DO $sqlwarden$ DECLARE cols text; BEGIN "
+            "SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) INTO cols "
+            "FROM pg_catalog.pg_attribute WHERE attrelid = {table}::regclass AND attnum > 0 "
+            "AND NOT attisdropped AND NOT (attname = ANY ({excluded}::name[])); "
+            "IF cols IS NULL THEN RAISE EXCEPTION 'every column of % is excluded', {table}; "
+            "END IF; "
+            "EXECUTE format('GRANT SELECT (%s) ON %s TO %I', cols, {table}, {name}); "
+            "END $sqlwarden$"
+        ).format(
+            table=sql.Literal(qualified),
+            excluded=sql.Literal(columns),
+            name=sql.Literal(role),
         ),
     ]
-    return statements
+
+
+def _quote(identifier: str) -> str:
+    return '"' + identifier.replace('"', '""') + '"'
 
 
 def public_revoke_sql(database: str, schema: str) -> list[sql.Composed]:

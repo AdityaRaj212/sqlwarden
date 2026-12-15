@@ -1,5 +1,9 @@
-# Local development and test database. Not a deployment setup (that is milestone M6).
-# The superuser password below is for this loopback-only container; never reuse it.
+# Local development and test databases. The deployment setup is deploy/compose.yaml.
+# The superuser password below is for these loopback-only containers; never reuse it.
+#
+# `postgres` (18) is the main server. The `versions` profile adds PostgreSQL 15, 16 and
+# 17 for the version tests (ADR 0003): scripts/test_versions.sh starts each, runs the
+# suite against it and stops it. Their data lives in memory and is gone when they stop.
 name: sqlwarden
 
 services:
@@ -22,6 +26,35 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  postgres15: &version
+    profiles: [versions]
+    image: postgres:15.20@sha256:868b5ee219026c0f34c99d696d4494ccb3705cf1a18bed1e0b9de64d9c011ccd
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${SQLWARDEN_DEV_PG_PASSWORD:-sqlwarden_dev_only}
+      POSTGRES_DB: sqlwarden
+    ports:
+      - "127.0.0.1:54335:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sqlwarden"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  postgres16:
+    <<: *version
+    image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    ports:
+      - "127.0.0.1:54336:5432"
+
+  postgres17:
+    <<: *version
+    image: postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    ports:
+      - "127.0.0.1:54337:5432"
 
 volumes:
   pgdata:

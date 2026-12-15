@@ -13,8 +13,9 @@ from sqlwarden.audit import (
     LlmCallRecord,
     PostgresAuditLog,
     RequestRecord,
+    set_up,
 )
-from tests.conftest import AUDIT_TEST_DATABASE, AUDIT_WRITER
+from tests.conftest import AUDIT_TEST_DATABASE, AUDIT_WRITER, audit_admin_dsn
 
 pytestmark = pytest.mark.db
 
@@ -105,3 +106,40 @@ class TestFailClosed:
         # An event for a request that was never recorded breaks the foreign key.
         with PostgresAuditLog(audit_dsn) as log, pytest.raises(AuditUnavailable):
             log.write(EventRecord(uuid4(), uuid4(), 1, "allowlist", "accepted"))
+
+
+# --- Setup and upgrade (M6: audit-setup, deploy/compose.yaml) -------------------------
+
+
+@pytest.mark.db
+def test_setup_runs_again_and_upgrades_an_older_log(
+    audit_dsn: str, audit_admin: psycopg.Connection
+) -> None:
+    # An audit database from before M6 has no retry_of column; setup adds it back.
+    audit_admin.execute("ALTER TABLE audit_request DROP COLUMN retry_of")
+    try:
+        assert set_up(audit_admin_dsn(), audit_dsn) == AUDIT_WRITER
+    finally:
+        audit_admin.execute("ALTER TABLE audit_request ADD COLUMN IF NOT EXISTS retry_of uuid")
+    retry_of = uuid4()
+    request = RequestRecord(uuid4(), "cli", "shop", "q", "hash", retry_of)
+    with PostgresAuditLog(audit_dsn) as log:
+        log.write(request)
+    row = audit_admin.execute(
+        "SELECT retry_of FROM audit_request WHERE request_id = %s", (request.request_id,)
+    ).fetchone()
+    assert row == (retry_of,)
+    with psycopg.connect(audit_dsn) as writer, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        writer.execute("SELECT * FROM audit_request")
+
+
+@pytest.mark.db
+def test_setup_needs_a_writer_role_in_the_dsn(audit_dsn: str) -> None:
+    with pytest.raises(ValueError, match="no user"):
+        set_up(audit_admin_dsn(), make_conninfo(audit_dsn, user=""))
+
+
+@pytest.mark.db
+def test_setup_with_an_unreachable_server_fails_closed(audit_dsn: str) -> None:
+    with pytest.raises(AuditUnavailable, match="cannot set up"):
+        set_up("postgresql://nobody@127.0.0.1:1/none", audit_dsn)

@@ -1,0 +1,58 @@
+# Configuration for deploy/compose.yaml. Copy to deploy/sqlwarden.yaml (ignored by git).
+# Secrets are never in this file: it names the variables in deploy/sources.env.
+# The full list of settings, with comments: sqlwarden.example.yaml at the repository root.
+
+# The default chain (ADR 0027, ADR 0028): DeepSeek V4.1 Flash, then Gemini 3.8 Flash when
+# DeepSeek's repairs run out. Both are paid, through OpenRouter. They are labelled
+# may_train, so a source marked private is refused with this chain (design 5.2): see
+# docs/onboarding.md, "Private data".
+models:
+  - id: deepseek-v4.1-flash
+    provider: openai_compatible
+    base_url: https://openrouter.ai/api/v1
+    model: deepseek/deepseek-v4.1-flash-1017
+    api_key_env: OPENROUTER_API_KEY
+    data_use: may_train
+    tier: paid
+    context_tokens: 18432
+    max_output_tokens: 4096
+    reasoning_effort: low
+    temperature: null
+    seed: null
+    openrouter_hosts: [deepinfra/fp8]
+  - id: gemini-3.8-flash-paid
+    provider: openai_compatible
+    base_url: https://openrouter.ai/api/v1
+    model: google/gemini-3.8-flash
+    api_key_env: OPENROUTER_API_KEY
+    data_use: may_train
+    tier: paid
+    context_tokens: 18432
+    max_output_tokens: 4096
+    reasoning_effort: low
+    temperature: null
+    seed: null
+    openrouter_hosts: [google-ai-studio]
+
+chain: [deepseek-v4.1-flash, gemini-3.8-flash-paid]
+
+data_sources:
+  # The sample database (profile `sample`). Replace it with your own, or add yours below.
+  - name: bookshop
+    dsn_env: BOOKSHOP_READER_DSN
+    schema: shop
+    tables: [authors, books, customers, orders, order_items]
+    # Never shown to the model and not readable by the role: `role-sql` grants this
+    # table column by column, and `doctor` refuses the source if the role can read it.
+    exclude_columns: [customers.email]
+    data_policy: public             # made-up data; mark your own data private
+    # sample_values: false          # send no sample values for this source
+
+# Sample values from every source go to the model by default (ADR 0011). public_only
+# sends them only for sources marked public.
+sample_values: all
+
+semantic_dir: semantic             # deploy/semantic/, next to this file
+
+audit:
+  dsn_env: SQLWARDEN_AUDIT_DSN     # set by deploy/compose.yaml; keep this name

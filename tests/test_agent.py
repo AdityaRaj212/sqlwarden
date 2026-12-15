@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -12,7 +13,7 @@ from sqlwarden.config import AgentSettings, Config, DataSourceConfig, Limits, Mo
 from sqlwarden.executor import DatabaseUnavailable
 from sqlwarden.providers.base import ProviderError, ProviderRateLimited, ProviderUnavailable
 from sqlwarden.providers.fake import FakeProvider
-from sqlwarden.router import Router
+from sqlwarden.router import RetryOf, Router
 from sqlwarden.semantic import Column, ForeignKeyEntry, Reference, SemanticLayer, Table
 from tests.audit_fakes import RecordingAudit
 from tests.conftest import TEST_SCHEMA
@@ -320,6 +321,7 @@ def run_chain(
     replies: dict[str, list[str | ProviderError]],
     settings: AgentSettings | None = None,
     config: Config | None = None,
+    retry: RetryOf | None = None,
 ) -> tuple[Answer, dict[str, FakeProvider], RecordingAudit]:
     fakes = {m: FakeProvider(r, model_id=m) for m, r in replies.items()}
     audit = RecordingAudit()
@@ -327,7 +329,7 @@ def run_chain(
     result = answer(
         config, "shop", "How many orders were shipped?",
         Router(config, lambda m: fakes[m.id]), audit, make_layer(),
-        settings=settings or AgentSettings(linking=False),
+        settings=settings or AgentSettings(linking=False), retry=retry,
     )  # fmt: skip
     return result, fakes, audit
 
@@ -342,6 +344,31 @@ def bads(prefix: str, n: int) -> list[str | ProviderError]:
 
 @pytest.mark.db
 class TestChain:
+    def test_a_user_retry_starts_after_the_model_that_answered(self) -> None:
+        earlier = uuid4()
+        result, _, audit = run_chain(
+            {"first": [], "second": [sql("SELECT count(*) FROM orders")]},
+            retry=RetryOf(earlier, "first"),
+        )
+        assert result.result is not None
+        assert result.model_id == "second"
+        assert result.retry_of == earlier
+        assert audit.of(RequestRecord)[0].retry_of == earlier
+        assert [(n.model_id, n.action) for n in result.route] == [("second", "started")]
+
+    def test_a_retry_on_the_last_model_still_repairs_there(self) -> None:
+        result, _, _ = run_chain(
+            {"first": [], "second": [BAD, sql("SELECT count(*) FROM orders")]},
+            retry=RetryOf(uuid4(), "second"),
+        )
+        assert result.result is not None
+        assert len(result.attempts) == 2
+
+    def test_a_first_request_is_not_a_retry(self) -> None:
+        result, _, audit = run_chain({"first": [sql("SELECT 1")]})
+        assert result.retry_of is None
+        assert audit.of(RequestRecord)[0].retry_of is None
+
     def test_repairs_run_out_then_the_next_model_gets_the_last_sql(self) -> None:
         bad: list[str | ProviderError] = [
             BAD, sql("SELECT nope2 FROM orders"), sql("SELECT nope3 FROM orders")

@@ -69,11 +69,12 @@ def test_only_the_executor_and_the_audit_log_run_statements() -> None:
     assert where(lambda t: calls(t) & statement_methods) == {"executor.py", "audit/__init__.py"}
 
 
-def test_run_query_has_three_callers() -> None:
+def test_run_query_has_four_callers() -> None:
     assert where(lambda t: "sqlwarden.executor.run_query" in imports(t)) == {
         "safety/pipeline.py",  # model SQL, after the allowlist
         "catalog.py",  # fixed catalog and sample SQL, names quoted by psycopg
         "evaluation/scorer.py",  # the dataset's gold SQL, trusted (M3)
+        "doctor.py",  # fixed catalog SQL of the safety check, values quoted by psycopg
     }
 
 
@@ -85,6 +86,8 @@ def test_data_source_connections_are_opened_by_the_tool_and_setup_code() -> None
     assert where(lambda t: "sqlwarden.executor.connect" in imports(t)) == {
         "tool.py",  # one connection per request, hidden inside the tool
         "cli.py",  # `sqlwarden init` and the semantic check at start
+        "doctor.py",  # the safety check, as the source's own role (M6)
+        "api.py",  # the semantic check at each request, as `ask` does (M6)
     }
 
 

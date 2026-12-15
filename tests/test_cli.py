@@ -7,13 +7,16 @@ from sqlwarden.cli import main
 from sqlwarden.config import ModelConfig
 from sqlwarden.providers.base import Provider
 from sqlwarden.providers.fake import FakeProvider
+from sqlwarden.retry import KEY_ENV
 from tests.conftest import TEST_SCHEMA
 
 DSN_ENV = "SQLWARDEN_TEST_READER_DSN"
 AUDIT_ENV = "SQLWARDEN_TEST_AUDIT_DSN"
 
 
-def write_config(tmp_path: Path, policy: str = "public", data_use: str = "local") -> Path:
+def write_config(
+    tmp_path: Path, policy: str = "public", data_use: str = "local", chain: str = "[local]"
+) -> Path:
     path = tmp_path / "sqlwarden.yaml"
     path.write_text(
         f"""
@@ -22,7 +25,11 @@ models:
     provider: ollama
     model: m
     data_use: {data_use}
-chain: [local]
+  - id: second
+    provider: ollama
+    model: m2
+    data_use: local
+chain: {chain}
 data_sources:
   - name: test
     dsn_env: {DSN_ENV}
@@ -155,3 +162,169 @@ def test_unreachable_audit_database_is_an_error(
     argv = ["ask", "test", "q", "--config", str(write_config(tmp_path))]
     assert main(argv, provider_factory=fake("SELECT 1")) == 2
     assert "Nothing runs without the audit log." in capsys.readouterr().err
+
+
+def test_role_sql_prints_the_statements_without_connecting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Nothing listens on port 1: role-sql only reads the role and database names.
+    monkeypatch.setenv(DSN_ENV, "postgresql://team_reader@127.0.0.1:1/shop")
+    assert main(["role-sql", "test", "--config", str(write_config(tmp_path))]) == 0
+    out = capsys.readouterr().out
+    assert 'CREATE ROLE "team_reader"' in out
+    assert 'GRANT CONNECT ON DATABASE "shop" TO "team_reader";' in out
+    assert f'GRANT SELECT ON "{TEST_SCHEMA}"."items" TO "team_reader";' in out
+    # Changes for every role are left to the administrator, commented out.
+    assert "-- REVOKE CREATE ON SCHEMA" in out
+    assert "PASSWORD" in out  # how to set one, as a comment
+
+
+def test_role_sql_without_a_dsn_needs_the_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv(DSN_ENV, raising=False)
+    config = str(write_config(tmp_path))
+    assert main(["role-sql", "test", "--config", config]) == 2
+    assert "--role" in capsys.readouterr().err
+    argv = ["role-sql", "test", "--config", config, "--role", "r", "--database", "d"]
+    assert main(argv) == 0
+    assert 'CREATE ROLE "r"' in capsys.readouterr().out
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_doctor_passes_the_read_only_role(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = write_config(tmp_path)
+    init(config)
+    capsys.readouterr()
+    assert main(["doctor", "test", "--config", str(config)]) == 0
+    out = capsys.readouterr().out
+    assert "test: usable" in out
+    assert "warn    other_tables" in out
+    assert "refuse" not in out
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_doctor_and_ask_refuse_a_role_that_can_write(
+    tmp_path: Path,
+    owner_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = write_config(tmp_path)
+    init(config)  # as the read-only role; then the source is pointed at the owner
+    monkeypatch.setenv(DSN_ENV, owner_dsn)
+    capsys.readouterr()
+    assert main(["doctor", "--config", str(config)]) == 1
+    out = capsys.readouterr().out
+    assert "test: refused" in out
+    assert "refuse  owns_objects" in out
+    argv = ["ask", "test", "q", "--config", str(config)]
+    assert main(argv, provider_factory=fake('["items"]', "SELECT 1")) == 2
+    assert "refused by the safety check" in capsys.readouterr().err
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_serve_listens_on_loopback_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import uvicorn
+
+    started: dict[str, object] = {}
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: started.update(app=app, **kw))
+    config = write_config(tmp_path)
+    init(config)
+    assert main(["serve", "--config", str(config)]) == 0
+    assert started["host"] == "127.0.0.1"
+    assert started["port"] == 8000
+    assert "no authentication" not in capsys.readouterr().err
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_serve_on_another_address_warns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: None)
+    config = write_config(tmp_path)
+    init(config)
+    argv = ["serve", "--host", "0.0.0.0", "--config", str(config)]  # noqa: S104 (the point)
+    assert main(argv) == 0
+    assert "no authentication" in capsys.readouterr().err
+
+
+# --- User retry (ADR 0029) -------------------------------------------------------------
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_ask_prints_a_retry_token_and_retry_uses_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv(KEY_ENV, "k" * 32)
+    config = write_config(tmp_path, chain="[local, second]")
+    init(config)
+    replies = fake('["items"]', "SELECT count(*) FROM items")
+    assert main(["ask", "test", "how many?", "--config", str(config)], replies) == 0
+    out = capsys.readouterr().out
+    line = next(x for x in out.splitlines() if x.startswith("retry on the next model:"))
+    token = line.split()[-1]
+    first_request = next(x for x in out.splitlines() if x.startswith("request:")).split()[-1]
+    assert main(["retry", token, "--config", str(config)], replies) == 0
+    out = capsys.readouterr().out
+    assert "model: second" in out
+    assert f"retry of: {first_request}" in out
+    assert "second started (retry: after local)" in out
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_without_a_key_ask_gives_no_token_and_retry_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv(KEY_ENV, raising=False)
+    config = write_config(tmp_path)
+    init(config)
+    assert main(["ask", "test", "q", "--config", str(config)], fake('["items"]', "SELECT 1")) == 0
+    captured = capsys.readouterr()
+    assert "sqlwarden retry" not in captured.out
+    assert f"set {KEY_ENV}" in captured.err
+    assert main(["retry", "abc.def", "--config", str(config)]) == 2
+    assert f"{KEY_ENV} is not set" in capsys.readouterr().err
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_retry_with_a_bad_token_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv(KEY_ENV, "k" * 32)
+    config = write_config(tmp_path)
+    init(config)
+    assert main(["retry", "abc.def", "--config", str(config)]) == 2
+    assert "not recognised" in capsys.readouterr().err
+
+
+# --- audit-setup (deploy/compose.yaml) ------------------------------------------------
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_audit_setup_uses_the_admin_dsn_and_the_configured_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tests.conftest import AUDIT_WRITER, audit_admin_dsn
+
+    config = write_config(tmp_path)
+    monkeypatch.delenv("SQLWARDEN_AUDIT_ADMIN_DSN", raising=False)
+    assert main(["audit-setup", "--config", str(config)]) == 2
+    assert "SQLWARDEN_AUDIT_ADMIN_DSN is not set" in capsys.readouterr().err
+    monkeypatch.setenv("SQLWARDEN_AUDIT_ADMIN_DSN", audit_admin_dsn())
+    assert main(["audit-setup", "--config", str(config)]) == 0
+    assert f"{AUDIT_WRITER} may only INSERT" in capsys.readouterr().out

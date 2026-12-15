@@ -1,0 +1,157 @@
+# Connecting a database to sqlwarden
+
+This guide sets up sqlwarden with Docker Compose and connects a PostgreSQL database. Try it first on the small sample database (steps 1 to 8), then connect your own (step 9). Run every command from the repository root.
+
+## Before you start
+
+**You need:**
+- Docker with Compose v2.
+- An [OpenRouter](https://openrouter.ai) API key with credit. The default models are paid, at about $0.001 to $0.03 a question ([ADR 0027](adr/0027-default-chain-deepseek-then-gemini.md)).
+- For your own database: PostgreSQL 15, 16, 17 or 18, and someone who can create a role on it.
+
+**What sqlwarden will and will not do:**
+- **It reads through a read-only role that you create.** sqlwarden prints the SQL; an administrator reviews and runs it. Nothing else is created on your server. Before serving a source, sqlwarden checks that role's privileges and refuses the source if the role can write, create, own anything, read a column you excluded, or reach the audit database (`doctor`).
+- **There is no authentication** ([ADR 0015](adr/0015-onboarding-and-no-authentication.md)). Anyone who can reach the API can ask questions of every usable source. The Compose file publishes it on this machine's loopback address (127.0.0.1) only. Do not publish it more widely.
+- **Your schema and question go to a hosted model.** Table and column names, descriptions and the question are sent to the models in the chain, through OpenRouter. Result rows are never sent.
+- **Sample values are sent too, by default.** `init` reads up to a few distinct values of suitable text columns, and they go into every prompt for that source ([ADR 0011](adr/0011-data-policy-and-sample-values.md)). To stop this for one source, set `sample_values: false` on it. To stop it for every source not marked public, set `sample_values: public_only`. Columns in `exclude_columns` are never sampled and never shown.
+- **Private data is refused with the default models.** They are labelled `may_train`, so a source marked `private` has no allowed model and is refused (see "Private data" below).
+- **Every request is logged** in its own audit database: the question, the SQL, each decision and the row count, never the rows themselves ([ADR 0009](adr/0009-audit-log.md)).
+
+## 1. Create the settings files
+
+```sh
+cp deploy/.env.example deploy/.env
+cp deploy/sources.env.example deploy/sources.env
+cp deploy/sqlwarden.example.yaml deploy/sqlwarden.yaml
+mkdir -p deploy/semantic
+```
+
+None of these four is committed (`.gitignore`). Fill them in:
+
+- **`deploy/.env`**: the three values. Use letters and digits only; `openssl rand -hex 24` makes a suitable one. On Linux, also set `SQLWARDEN_UID` and `SQLWARDEN_GID` to your `id -u` and `id -g`.
+- **`deploy/sources.env`**: your OpenRouter key in `OPENROUTER_API_KEY`. Choose a password for the sample database's read-only role, also letters and digits, and put it in place of `CHANGE_ME` in `BOOKSHOP_READER_DSN`.
+
+`deploy/sqlwarden.yaml` already describes the sample database. Leave it as it is for now.
+
+## 2. Build the image
+
+```sh
+docker compose -f deploy/compose.yaml build
+```
+
+## 3. Start the sample database
+
+```sh
+docker compose -f deploy/compose.yaml --profile sample up -d --wait sample-db
+```
+
+It holds a made-up bookshop in the schema `shop`: authors, books, customers, orders and order items. The column `customers.email` stands in for personal data, and the configuration excludes it.
+
+## 4. Create the read-only role
+
+Print the SQL for the role and read it:
+
+```sh
+docker compose -f deploy/compose.yaml run --rm --no-deps sqlwarden role-sql bookshop
+```
+
+The role and database names come from `BOOKSHOP_READER_DSN`. The SQL creates the role without any special attribute and lets it read only the listed tables, with a statement timeout and other limits. It grants `customers` column by column, leaving out `email`. Running it again repairs a role that has drifted.
+
+Run it as the sample database's administrator, then set the role's password. Use the password you put in `deploy/sources.env`:
+
+```sh
+docker compose -f deploy/compose.yaml run --rm --no-deps sqlwarden role-sql bookshop \
+  | docker compose -f deploy/compose.yaml exec -T sample-db psql -U postgres -d bookshop -v ON_ERROR_STOP=1
+
+docker compose -f deploy/compose.yaml exec sample-db \
+  psql -U postgres -d bookshop -c "ALTER ROLE bookshop_reader PASSWORD 'the-password-from-sources.env'"
+```
+
+The commented-out lines at the end of the SQL revoke defaults that PostgreSQL gives every role. They affect all roles on the database, so they are left for you to decide.
+
+## 5. Draft the semantic files
+
+```sh
+docker compose -f deploy/compose.yaml run --rm sqlwarden init bookshop
+```
+
+This reads the catalog with the read-only role. It writes `deploy/semantic/bookshop.generated.yaml` (tables, columns, keys and sampled values) and a `bookshop.overrides.yaml` starter. It also lists the sampled columns: check that none of them holds data that must not reach a model. Add such columns to `exclude_columns` and run `init` again. Descriptions and glossary entries go in the overrides file. `init` never overwrites the overrides file.
+
+## 6. Run the safety check
+
+```sh
+docker compose -f deploy/compose.yaml run --rm sqlwarden doctor
+```
+
+Expect `bookshop: usable`. Each `refuse` line names a privilege the role must not have, and the source stays out of service until it is fixed. A `warn` line is worth reading but does not block. For example, the role may be able to read tables that the configuration does not list.
+
+## 7. Start sqlwarden
+
+```sh
+docker compose -f deploy/compose.yaml up -d --wait sqlwarden
+curl -s http://127.0.0.1:8000/v1/health
+curl -s http://127.0.0.1:8000/v1/sources
+```
+
+Health reports how many sources are usable and how many were refused. `/v1/sources` gives each one's problems and warnings. Each source is checked when the service starts, and a refused source does not stop the others.
+
+## 8. Ask a question
+
+```sh
+curl -s http://127.0.0.1:8000/v1/ask -H 'content-type: application/json' \
+  -d '{"source": "bookshop", "question": "Which author has sold the most books, counting quantity?"}'
+```
+
+The answer has the SQL that ran, the rows, the model that answered and every attempt and move along the chain. [api.md](api.md) describes every field and error. A request may carry only `source`, `question` and an optional `evidence` hint. Any other field is refused with 422, so a request can never choose a model, a connection or a limit.
+
+If an answer looks wrong, send its `retry_token` back. The same question goes to the next model in the chain, or to the same model again if it was the last ([ADR 0029](adr/0029-user-retry-with-a-signed-token.md)):
+
+```sh
+curl -s http://127.0.0.1:8000/v1/retry -H 'content-type: application/json' \
+  -d '{"token": "<retry_token from the answer>"}'
+```
+
+The same works from the command line, without the server:
+
+```sh
+docker compose -f deploy/compose.yaml run --rm sqlwarden ask bookshop "How many orders were cancelled?"
+docker compose -f deploy/compose.yaml run --rm sqlwarden retry <token>
+```
+
+## 9. Connect your own database
+
+1. **Add the source to `deploy/sqlwarden.yaml`** under `data_sources`. Give it a name, the variable that holds its connection string, the schema and the tables. Mark it `public` or `private`, list the columns to exclude, and decide on `sample_values`. List only the tables people should ask about.
+2. **Add the connection string to `deploy/sources.env`.** Use the role you are about to create, and a host that the container can reach:
+   - `host.docker.internal` for a database on this machine;
+   - the server's name or address for a database elsewhere.
+3. **Create the role.** Print the SQL with `role-sql <name>` and have an administrator review it and run it as a superuser or the database owner. Then set the role's password. If the role is not the connection string's user, pass `--role` and `--database`.
+4. **Run `init <name>`** and review the sampled columns.
+5. **Run `doctor <name>`** until the source is usable.
+6. **Restart sqlwarden** with `docker compose -f deploy/compose.yaml up -d --wait sqlwarden`, so the new source is checked and served.
+
+The sample database can be removed with `docker compose -f deploy/compose.yaml --profile sample rm -sf sample-db`. Also remove its entry from `deploy/sqlwarden.yaml`.
+
+## Private data
+
+A source marked `private` is served only by models allowed to see it: `local` (on your own machine) or `no_training` (the provider does not train on it under its terms). With the default chain no model is left, and the source is refused before anything connects. Your options:
+
+- **Add a local model** (Ollama) to `models` and to the chain. The container must be able to reach Ollama, for example at `http://host.docker.internal:11434`, which means Ollama must listen on more than 127.0.0.1. On the development machine a 7B model answered few questions correctly ([ADR 0028](adr/0028-local-model-out-of-the-default-chain.md)). This path has not been tested through Compose.
+- **Add a `no_training` model**, after checking its provider's terms. Choosing such a model for the default configuration is planned work, not done.
+- **Opt in with `allow_may_train: true`** on the source, if sending its schema and questions to `may_train` models is acceptable to you.
+
+## Running it
+
+- **Logs:** `docker compose -f deploy/compose.yaml logs sqlwarden`.
+- **The audit log** is in the `audit-db` service's volume. To read it, use the administrator account:
+  ```sh
+  docker compose -f deploy/compose.yaml exec audit-db psql -U postgres -d sqlwarden_audit
+  ```
+  sqlwarden's own role can only insert.
+- **Upgrades:** rebuild the image and run `up` again. `audit-setup` runs before sqlwarden starts and adds any new audit columns.
+- **Stop:** `docker compose -f deploy/compose.yaml down`. Add `-v` to delete the audit log and the sample database too.
+
+**Not provided:** authentication, TLS, backups of the audit log, and running on more than one host.
+
+## Supported PostgreSQL versions
+
+The full test suite runs against PostgreSQL 15, 16, 17 and 18 with `scripts/test_versions.sh` ([ADR 0003](adr/0003-postgresql-only-and-versions.md)). [verification.md](verification.md) has the latest results. `doctor` refuses a server older than 15 and warns about one newer than 18.
