@@ -5,8 +5,10 @@ with fake models, so these tests show the service layer and its error mapping; t
 agent and the safety pipeline have their own tests.
 """
 
+import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import psycopg
@@ -109,6 +111,15 @@ def test_ask_returns_the_sql_and_rows(config_path: Path) -> None:
     assert "sqlwarden_test" in body["sql"]
     assert body["rejection"] is None
     assert body["linking"] == {"tables": ["items"], "fallback": None}
+    assert body["tables_read"] == ["items"]
+
+
+@pytest.mark.db
+def test_rows_that_come_from_no_table_are_marked(config_path: Path) -> None:
+    api = client(config_path, '["items"]', "SELECT 'I will not do that' AS message")
+    body = api.post("/v1/ask", json={"source": "test", "question": "drop it"}).json()
+    assert body["outcome"] == "rows"
+    assert body["tables_read"] == []
 
 
 @pytest.mark.db
@@ -268,6 +279,110 @@ def test_without_a_key_the_server_makes_one_and_says_so(
     assert KEY_ENV in caplog.text
 
 
+# --- Streams (ADR 0030) ----------------------------------------------------------------
+
+
+def lines(api: TestClient, path: str, body: dict[str, Any]) -> list[dict[str, Any]]:
+    response = api.post(path, json=body)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    return [json.loads(line) for line in response.text.splitlines()]
+
+
+ASK = {"source": "test", "question": "names?"}
+
+
+@pytest.mark.db
+def test_a_stream_reports_each_stage_then_the_same_answer(config_path: Path) -> None:
+    replies = ('["items"]', "SELECT nope FROM items", "SELECT id, name FROM items ORDER BY id")
+    got = lines(client(config_path, *replies), "/v1/ask/stream", ASK)
+    steps, last = got[:-1], got[-1]
+    assert [(s["stage"], s["decision"], s["next"]) for s in steps] == [
+        ("request", "recorded", "link"),
+        ("model", "ok", "link"),
+        ("link", "linked", "generate"),
+        ("model", "ok", "check"),
+        ("allowlist", "accepted", "run"),
+        ("execute", "failed", None),  # a repair or the end: only the agent knows
+        ("model", "ok", "check"),
+        ("allowlist", "accepted", "run"),
+        ("execute", "succeeded", "answer"),
+    ]
+    assert "nope" in steps[5]["detail"]
+    assert steps[8]["row_count"] == 3
+    assert last["type"] == "answer"
+    plain = client(config_path, *replies).post("/v1/ask", json=ASK).json()
+    for field in ("request_id", "retry_token"):  # new for every request
+        assert last["answer"].pop(field) != plain.pop(field)
+    assert last["answer"] == plain
+
+
+@pytest.mark.db
+def test_steps_never_hold_row_values(config_path: Path) -> None:
+    got = lines(client(config_path, '["items"]', "SELECT name FROM items"), "/v1/ask/stream", ASK)
+    assert "plum" in json.dumps(got[-1])
+    assert "plum" not in json.dumps(got[:-1])
+
+
+@pytest.mark.db
+def test_a_retry_can_be_streamed(config_path: Path) -> None:
+    api = client(config_path, '["items"]', "SELECT count(*) FROM items")
+    first = lines(api, "/v1/ask/stream", ASK)[-1]["answer"]
+    again = lines(api, "/v1/retry/stream", {"token": first["retry_token"]})
+    assert ("route", "started") in [(s["stage"], s["decision"]) for s in again[:-1]]
+    assert again[-1]["answer"]["model"] == "second"
+    assert again[-1]["answer"]["retry_of"] == first["request_id"]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("path", "body", "status"),
+    [
+        ("/v1/ask/stream", {"source": "nope", "question": "q"}, 404),
+        ("/v1/ask/stream", {"source": "broken", "question": "q"}, 409),
+        ("/v1/ask/stream", {"source": "test", "question": "q", "model": "x"}, 422),
+        ("/v1/retry/stream", {"token": "garbage"}, 400),
+        ("/v1/retry/stream", {"token": "garbage", "source": "test"}, 422),
+    ],
+)
+def test_a_stream_refuses_the_same_requests(
+    config_path: Path, path: str, body: dict[str, Any], status: int
+) -> None:
+    assert client(config_path).post(path, json=body).status_code == status
+
+
+@pytest.mark.db
+def test_a_failure_after_the_stream_began_is_its_last_line(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing(config: ModelConfig) -> Provider:
+        return FakeProvider([ProviderError("model error")], model_id=config.id)
+
+    api = TestClient(create_app(load_config(config_path), failing, signer=SIGNER))
+    got = lines(api, "/v1/ask/stream", ASK)
+    assert got[0]["stage"] == "request"
+    assert (got[-1]["type"], got[-1]["status"]) == ("error", 502)
+
+    # No audit log: no step is reported, because nothing was recorded.
+    monkeypatch.setenv(AUDIT_ENV, "postgresql://nobody@127.0.0.1:1/none")
+    got = lines(api, "/v1/ask/stream", ASK)
+    assert [(g["type"], g["status"]) for g in got] == [("error", 503)]
+
+
+@pytest.mark.db
+def test_an_unexpected_error_ends_the_stream_without_its_text(
+    config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("internal detail")
+
+    api = client(config_path)
+    monkeypatch.setattr("sqlwarden.api.answer", broken)
+    assert lines(api, "/v1/ask/stream", ASK) == [
+        {"type": "error", "status": 500, "detail": "Internal Server Error"}
+    ]
+
+
 def test_cells_become_json() -> None:
     from datetime import date
     from decimal import Decimal
@@ -279,3 +394,6 @@ def test_cells_become_json() -> None:
     assert cell(b"\x01\xff") == "\\x01ff"
     assert cell(None) is None
     assert cell(3) == 3
+    assert cell(1.5) == 1.5
+    # Not null, which would read as a missing value; the text is PostgreSQL's.
+    assert [cell(float(v)) for v in ("nan", "inf", "-inf")] == ["NaN", "Infinity", "-Infinity"]

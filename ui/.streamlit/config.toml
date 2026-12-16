@@ -1,0 +1,16 @@
+# Streamlit reads this file because it is next to app.py, and it wins over the user's
+# global configuration. Streamlit's own defaults differ on all of these.
+
+[server]
+# This machine only: neither the page nor the API has authentication (ADR 0015).
+address = "127.0.0.1"
+headless = true
+
+[browser]
+# No usage statistics sent to Streamlit.
+gatherUsageStats = false
+
+[client]
+# An unexpected error shows no traceback or message in the browser; the terminal has both.
+showErrorDetails = "none"
+toolbarMode = "minimal"

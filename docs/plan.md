@@ -1,6 +1,6 @@
 # Build plan
 
-Status: **approved, Phase 2** (2026-12-04). M0 to M5 are complete (see [verification.md](verification.md)). M4b was added and approved on 2026-12-09, with ADRs 0018 to 0020 (0020 superseded by 0021, approved the same day), and completed on 2026-12-10 with ADRs 0022 and 0023. M5 started on 2026-12-10 with [ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md); its code is built, and the first chain run (free tiers only) was made on 2026-12-11. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05. M6b was dropped on 2026-12-14 at the owner's decision; its measurements moved into M5's close-out ([ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md), accepted 2026-12-15). M5 was completed on 2026-12-15. M6 was completed on 2026-12-15, with [ADR 0029](adr/0029-user-retry-with-a-signed-token.md) (user retry). M7 started on 2026-12-15, without widening the allowlist (owner's decision; see TODO), and was completed on 2026-12-16.
+Status: **approved, Phase 2** (2026-12-04). M0 to M5 are complete (see [verification.md](verification.md)). M4b was added and approved on 2026-12-09, with ADRs 0018 to 0020 (0020 superseded by 0021, approved the same day), and completed on 2026-12-10 with ADRs 0022 and 0023. M5 started on 2026-12-10 with [ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md); its code is built, and the first chain run (free tiers only) was made on 2026-12-11. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05. M6b was dropped on 2026-12-14 at the owner's decision; its measurements moved into M5's close-out ([ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md), accepted 2026-12-15). M5 was completed on 2026-12-15. M6 was completed on 2026-12-15, with [ADR 0029](adr/0029-user-retry-with-a-signed-token.md) (user retry). M7 started on 2026-12-15, without widening the allowlist (owner's decision; see TODO), and was completed on 2026-12-16. M8 was started and built on 2026-12-16.
 
 Based on [requirements.md](requirements.md), [design.md](design.md) and the records in [adr/](adr/).
 
@@ -296,6 +296,8 @@ The guide was followed step by step on a fresh sample database, through the defa
 ## M8: Streamlit UI (could)
 
 **Goal:** a demonstration screen for questions, SQL, rows and rejection reasons. Built only if M0 to M7 are done.
+
+**Status:** built (2026-12-16), as `ui/app.py`. The contract tests and a walkthrough against the real server and models are done ([verification.md](verification.md#m8-streamlit-ui)). The owner used the first version in a browser and asked for more interaction: live phases, streamed by the API from the audit log ([ADR 0030](adr/0030-streamed-progress-from-the-audit-log.md)), example questions, a list of the session's answers, and a sidebar of connected databases. The owner used that version in a browser too, and found that a declined request looked like a success; answers now list the tables read, and the page names the phase a query stopped at. Not done: looking at those latest messages in a browser. Streamlit, with pandas and httpx, is in the `ui` dependency group, outside the package and the Docker image.
 
 **Acceptance criteria:** it uses only the public API.
 

@@ -21,31 +21,42 @@ the answer. It holds no business logic, so what is measured is what is served.
   answered (the same model, if it was the last). A changed, foreign or expired token is
   refused (400). The key is `SQLWARDEN_RETRY_KEY`; without it a random key is made at
   startup and tokens stop working when the server restarts.
+- **Streams** (ADR 0030). `/v1/ask/stream` and `/v1/retry/stream` take the same requests
+  and give the same answer, as lines of JSON: one `step` per audit record while the agent
+  works, then one `answer` or `error`. The status is sent with the first line, so a
+  failure after that arrives as an `error` line carrying the status it would have had.
 - **No authentication in v1** (ADR 0015). `sqlwarden serve` listens on 127.0.0.1 unless
   told otherwise, and says so when told otherwise.
 
-Values in rows become JSON: numbers and text as they are, `numeric` as exact text,
+Values in rows become JSON: numbers and text as they are (a float NaN or infinity as
+PostgreSQL's text, since JSON has neither), `numeric` as exact text,
 dates and times in ISO 8601, `bytea` as PostgreSQL's hex text, anything else as text.
 """
 
+import asyncio
 import datetime
+import json
 import logging
+import math
 import uuid
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Callable
+from dataclasses import asdict, dataclass
 from decimal import Decimal
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from sqlwarden.agent import answer
 from sqlwarden.answer import Answer, SourceNotAllowed
-from sqlwarden.audit import AuditUnavailable, PostgresAuditLog
+from sqlwarden.audit import AuditLog, AuditUnavailable, PostgresAuditLog
 from sqlwarden.catalog import SchemaError
 from sqlwarden.config import Config, ConfigError, DataSourceConfig, ModelConfig
 from sqlwarden.doctor import Finding, check_source, refused
 from sqlwarden.executor import DatabaseUnavailable, connect
+from sqlwarden.progress import ProgressLog, Step
 from sqlwarden.providers import create_provider
 from sqlwarden.providers.base import Provider, ProviderError, ProviderUnavailable
 from sqlwarden.retry import KEY_ENV, InvalidToken, Signer, signer_from_environment
@@ -109,6 +120,7 @@ class AskResponse(BaseModel):
     rows: list[list[Any]] | None
     row_count: int | None
     truncated: bool | None
+    tables_read: list[str] | None  # by the SQL that ran; empty: the rows are not data
     rejection: Reason | None
     failure: Failure | None
     stop: Reason | None
@@ -140,6 +152,24 @@ class _Checked:
 
     def messages(self, level: str) -> list[str]:
         return [f"{f.check}: {f.message}" for f in self.findings if f.level == level]
+
+
+@dataclass(frozen=True)
+class _Job:
+    """One accepted request: its source exists and passed the safety check."""
+
+    source: DataSourceConfig
+    question: str
+    evidence: str | None
+    retry: RetryOf | None
+
+
+_NDJSON: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": "One JSON object per line: `step` lines, then one `answer` or `error`",
+        "content": {"application/x-ndjson": {"schema": {"type": "string"}}},
+    }
+}
 
 
 def create_app(
@@ -184,26 +214,43 @@ def create_app(
     @app.post("/v1/ask")
     def ask(request: AskRequest) -> AskResponse:
         # A plain `def`: FastAPI runs it in its thread pool, since the agent blocks.
-        return serve(request.source, request.question, request.evidence, None)
+        return serve(asked(request))
 
     @app.post("/v1/retry")
     def retry(request: RetryRequest) -> AskResponse:
+        return serve(retried(request))
+
+    @app.post("/v1/ask/stream", response_class=StreamingResponse, responses=_NDJSON)
+    def ask_stream(request: AskRequest) -> StreamingResponse:
+        return stream(asked(request))
+
+    @app.post("/v1/retry/stream", response_class=StreamingResponse, responses=_NDJSON)
+    def retry_stream(request: RetryRequest) -> StreamingResponse:
+        return stream(retried(request))
+
+    def asked(request: AskRequest) -> _Job:
+        return job(request.source, request.question, request.evidence, None)
+
+    def retried(request: RetryRequest) -> _Job:
         try:
             token = signer.read(request.token)
         except InvalidToken as exc:
             raise HTTPException(400, str(exc)) from exc
         earlier = RetryOf(token.request_id, token.model_id)
-        return serve(token.source, token.question, token.evidence, earlier)
+        return job(token.source, token.question, token.evidence, earlier)
 
-    def serve(name: str, question: str, evidence: str | None, retry: RetryOf | None) -> AskResponse:
+    def job(name: str, question: str, evidence: str | None, retry: RetryOf | None) -> _Job:
         entry = checked.get(name)
         if entry is None:
             raise HTTPException(404, f"unknown data source {name!r}")
         if not entry.usable:
             reasons = "; ".join(entry.messages("refuse"))
             raise HTTPException(409, f"data source refused by the safety check: {reasons}")
+        return _Job(entry.source, question, evidence, retry)
+
+    def serve(j: _Job, report: Callable[[Step], None] | None = None) -> AskResponse:
         try:
-            result = _answer(config, router, entry.source, question, evidence, retry)
+            result = _answer(config, router, j, report)
         except AuditUnavailable as exc:
             raise HTTPException(503, f"{exc}; nothing runs without the audit log") from exc
         except (DatabaseUnavailable, ProviderUnavailable) as exc:
@@ -212,29 +259,63 @@ def create_app(
             raise HTTPException(502, str(exc)) from exc
         except (SchemaError, SourceNotAllowed, ConfigError) as exc:
             raise HTTPException(409, str(exc)) from exc
-        token = signer.issue(result.request_id, name, question, evidence, result.model_id)
+        token = signer.issue(
+            result.request_id, j.source.name, j.question, j.evidence, result.model_id
+        )
         return _response(result, token)
+
+    working: set[asyncio.Task[None]] = set()  # asyncio itself keeps only weak references
+
+    def stream(j: _Job) -> StreamingResponse:
+        async def lines() -> AsyncIterator[str]:
+            loop = asyncio.get_running_loop()
+            queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+            def send(line: dict[str, Any]) -> None:  # called from the agent's thread
+                loop.call_soon_threadsafe(queue.put_nowait, line)
+
+            def work() -> None:
+                last: dict[str, Any]
+                try:
+                    done = serve(j, lambda step: send({"type": "step", **asdict(step)}))
+                    last = {"type": "answer", "answer": done.model_dump(mode="json")}
+                except HTTPException as exc:
+                    last = {"type": "error", "status": exc.status_code, "detail": exc.detail}
+                except Exception:
+                    logger.exception("a streamed request failed")
+                    last = {"type": "error", "status": 500, "detail": "Internal Server Error"}
+                send(last)
+
+            # The same thread pool as /v1/ask, so both share its limit on parallel
+            # requests. A client that leaves does not stop the agent, as with /v1/ask.
+            task = asyncio.create_task(run_in_threadpool(work))
+            working.add(task)
+            task.add_done_callback(working.discard)
+            while True:
+                line = await queue.get()
+                yield json.dumps(line) + "\n"
+                if line["type"] != "step":
+                    return
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson")
 
     return app
 
 
 def _answer(
-    config: Config,
-    router: Router,
-    source: DataSourceConfig,
-    question: str,
-    evidence: str | None,
-    retry: RetryOf | None,
+    config: Config, router: Router, j: _Job, report: Callable[[Step], None] | None
 ) -> Answer:
-    with PostgresAuditLog(config.audit.dsn()) as audit:
+    source = j.source
+    with PostgresAuditLog(config.audit.dsn()) as log:
+        audit: AuditLog = ProgressLog(log, report, config.agent.linking) if report else log
         layer = load_layer(
             config.semantic_dir, source, config.samples_allowed(source), config.agent.values
         )
         with connect(source.dsn()) as conn:
             check_catalog(conn, layer)
         return answer(
-            config, source.name, question, router, audit, layer, evidence,
-            entry_point="api", retry=retry,
+            config, source.name, j.question, router, audit, layer, j.evidence,
+            entry_point="api", retry=j.retry,
         )  # fmt: skip
 
 
@@ -265,6 +346,7 @@ def _response(r: Answer, retry_token: str) -> AskResponse:
         rows=[[cell(v) for v in row] for row in res.rows] if res else None,
         row_count=len(res.rows) if res else None,
         truncated=res.truncated if res else None,
+        tables_read=list(r.final.tables) if r.final and res else None,
         rejection=Reason(reason=r.rejection.reason, detail=r.rejection.detail)
         if r.rejection
         else None,
@@ -297,6 +379,9 @@ def _problem(a: Any) -> str | None:
 
 def cell(value: Any) -> Any:
     """One result value as JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        # JSON has no such numbers, and null would read as a missing value.
+        return "NaN" if math.isnan(value) else "Infinity" if value > 0 else "-Infinity"
     if value is None or isinstance(value, bool | int | float | str):
         return value
     if isinstance(value, Decimal):

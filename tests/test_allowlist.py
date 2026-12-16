@@ -147,6 +147,22 @@ class TestTableResolution:
         accepted("WITH t AS (SELECT id FROM superhero) SELECT id FROM t UNION SELECT id FROM t")
 
 
+@pytest.mark.parametrize(
+    ("sql", "tables"),
+    [
+        ("SELECT * FROM a JOIN b ON a.id = b.id JOIN a AS again ON true", ("a", "b")),
+        ("WITH c AS (SELECT id FROM a) SELECT id FROM c", ("a",)),  # the CTE is not a table
+        ("SELECT (SELECT count(*) FROM b)", ("b",)),
+        ("SELECT 'I cannot do that' AS message", ()),
+        ("WITH a AS (SELECT 1 AS id) SELECT id FROM a", ()),  # a CTE that hides a table
+    ],
+)
+def test_accepted_sql_says_which_tables_it_reads(sql: str, tables: tuple[str, ...]) -> None:
+    verdict = check_sql(sql, "s", frozenset({"a", "b"}))
+    assert isinstance(verdict, Accepted)
+    assert verdict.tables == tables
+
+
 class TestStops:
     """Rejections the design treats as a stop, never a repair (design 4.1)."""
 

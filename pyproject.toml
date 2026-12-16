@@ -22,9 +22,16 @@ sqlwarden = "sqlwarden.cli:main"
 
 [dependency-groups]
 dev = [
+    { include-group = "ui" },  # the page has tests; `--no-dev` (the image) leaves both out
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
+]
+# The demonstration page (ui/app.py). Not a dependency of the package or the image.
+ui = [
+    "httpx>=0.29.0",
+    "pandas>=3.1.2",
+    "streamlit>=1.68.0",
 ]
 
 [build-system]
@@ -47,7 +54,7 @@ select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests", "scripts"]
+files = ["src", "tests", "scripts", "ui"]
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]

@@ -33,6 +33,7 @@ class Attempt:
     rejection: Rejected | None = None
     failure: QueryFailure | None = None
     result: QueryResult | None = None
+    tables: tuple[str, ...] = ()  # the tables the checked SQL reads
 
 
 def run_checked(
@@ -88,7 +89,7 @@ def run_checked(
             estimated_cost=outcome.estimated_cost,
             duration_ms=outcome.duration_ms,
         )
-        return Attempt(sql, verdict.sql, failure=outcome)
+        return Attempt(sql, verdict.sql, failure=outcome, tables=verdict.tables)
 
     # The final event: if it cannot be written, the result is withheld.
     record(
@@ -100,4 +101,4 @@ def run_checked(
         truncated=outcome.truncated,
         duration_ms=outcome.duration_ms,
     )
-    return Attempt(sql, verdict.sql, result=outcome)
+    return Attempt(sql, verdict.sql, result=outcome, tables=verdict.tables)

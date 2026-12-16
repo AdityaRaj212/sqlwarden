@@ -121,6 +121,7 @@ WRITE_NODES: tuple[type[exp.Expression], ...] = (
 @dataclass(frozen=True)
 class Accepted:
     sql: str  # regenerated from the checked tree; this is what runs
+    tables: tuple[str, ...] = ()  # the real tables it reads, sorted; empty for SELECT 'text'
 
 
 @dataclass(frozen=True)
@@ -140,13 +141,15 @@ def check_sql(sql: str, schema: str, tables: frozenset[str]) -> Accepted | Rejec
         if problem := _node_problem(node):
             return problem
 
+    read: set[str] = set()
     for table in tree.find_all(exp.Table):
         if _is_cte_reference(table):
             continue
         if detail := _table_problem(table, schema, tables):
             return Rejected("unknown_table", detail)
+        read.add(table.name)
 
-    return Accepted(_qualify_and_print(tree, schema))
+    return Accepted(_qualify_and_print(tree, schema), tuple(sorted(read)))
 
 
 def regenerate(sql: str, schema: str) -> str:

@@ -2,7 +2,7 @@
 
 The sqlwarden API takes a question in plain language about a PostgreSQL database. It returns the SQL it ran and the rows. This page covers each endpoint, every field of a response, and the errors. It is for anyone who calls the API from a script, a tool or an application.
 
-The API has four endpoints:
+The API has six endpoints:
 
 | Method and path | What it does |
 |---|---|
@@ -10,6 +10,7 @@ The API has four endpoints:
 | [`GET /v1/sources`](#get-v1sources) | Each data source, whether it is usable, and why not |
 | [`POST /v1/ask`](#post-v1ask) | Ask a question about one data source |
 | [`POST /v1/retry`](#post-v1retry) | Ask the same question again on another model |
+| [`POST /v1/ask/stream`, `POST /v1/retry/stream`](#streams) | The same two, reporting each stage while you wait |
 
 ## Connecting a database comes first
 
@@ -129,6 +130,7 @@ This example is abridged. Its values are shortened, and the model ids are those 
   "rows": [["Hugo Ferrant", 23]],
   "row_count": 1,
   "truncated": false,
+  "tables_read": ["authors", "books", "order_items"],
   "rejection": null,
   "failure": null,
   "stop": null,
@@ -152,6 +154,7 @@ This example is abridged. Its values are shortened, and the model ids are those 
 | `rows` | list of lists or null | The result, one list per row (see [Values in rows](#values-in-rows)) |
 | `row_count` | integer or null | The number of rows returned |
 | `truncated` | boolean or null | `true` if the result had more rows than the source's `row_limit` (1,000 by default) and was cut there |
+| `tables_read` | list or null | With `rows`: the tables the SQL read. **An empty list means the rows are not data**: the model wrote something like `SELECT 'I cannot do that'` instead of querying |
 | `rejection` | object or null | `{reason, detail}`: why the safety checks refused the SQL |
 | `failure` | object or null | `{kind, message}`: why the SQL failed when it ran |
 | `stop` | object or null | `{reason, detail}`: why the agent stopped without rows |
@@ -166,7 +169,7 @@ This example is abridged. Its values are shortened, and the model ids are those 
 
 | `outcome` | What happened | What is set |
 |---|---|---|
-| `rows` | The SQL passed every check and ran | `sql`, `columns`, `rows`, `row_count`, `truncated` |
+| `rows` | The SQL passed every check and ran | `sql`, `columns`, `rows`, `row_count`, `truncated`, `tables_read` |
 | `rejected` | The safety checks refused the final SQL, so it did not run | `rejection`; `sql` is the model's SQL; usually `stop` |
 | `failed` | The SQL ran and the database stopped it, for example at the timeout | `failure`; usually `stop` |
 | `stopped` | No SQL was ever tried, for example because the prompt would not fit the model's context | `stop` |
@@ -234,6 +237,7 @@ An empty `route` means the first model answered without help.
 | PostgreSQL type | JSON |
 |---|---|
 | integers, floats, `boolean`, text | as they are |
+| a float `NaN`, `Infinity` or `-Infinity` | that word as a string, since JSON has no such numbers |
 | `numeric` | a string, to keep every digit (`"19.99"`) |
 | `date`, `time`, `timestamp`, `timestamptz` | ISO 8601 strings |
 | `bytea` | PostgreSQL's hex text (`"\\x0102"`) |
@@ -277,6 +281,48 @@ A real retry from the test suite, abridged, after the model `local` had answered
 - **The client cannot change the question or choose the model.** The server rejects a token that was changed in any way.
 - **It works only on the server that issued it.** Tokens are signed with `SQLWARDEN_RETRY_KEY`. If that variable is not set, the server makes a random key at startup and logs a warning, and tokens stop working when it restarts. The Compose deployment sets it from `deploy/.env`.
 - **It expires 24 hours after it was issued.** An expired, changed or foreign token gets 400. Ask the question again with `/v1/ask`.
+
+## Streams
+
+`POST /v1/ask/stream` and `POST /v1/retry/stream` take the same requests as `/v1/ask` and `/v1/retry` and give the same answer. While the agent works, they also report each stage, so a client can show progress ([ADR 0030](adr/0030-streamed-progress-from-the-audit-log.md)).
+
+```sh
+curl -sN http://127.0.0.1:8000/v1/ask/stream \
+  -H 'content-type: application/json' \
+  -d '{"source": "bookshop", "question": "Which author has sold the most books?"}'
+```
+
+The response is `application/x-ndjson`: one JSON object per line, sent as it happens. Every line has a `type`:
+
+| `type` | When | Content |
+|---|---|---|
+| `step` | after each stage, any number of times | the fields below |
+| `answer` | last line | `answer`: the same object `/v1/ask` returns |
+| `error` | last line, instead of `answer` | `status` and `detail`, as in [Errors](#errors) |
+
+**Read the last line, not only the HTTP status.** The status is sent before the work is done. A request refused at the start still gets 400, 404, 409 or 422. A failure after that comes as an `error` line in a 200 response. If the stream ends with neither `answer` nor `error`, the server stopped before finishing.
+
+**Fields of a `step`.** Each step is a record that was just written to the audit log. A step never contains result rows. Fields that do not apply are `null`.
+
+| Field | Meaning |
+|---|---|
+| `stage`, `decision` | What happened (next table) |
+| `next` | What the agent does now: `link` (pick tables), `generate` (write SQL), `check`, `run` or `answer`. `null` after a refused or failed query: the agent either lets the model try again or stops |
+| `attempt` | The number of the query attempt, from 1 |
+| `purpose`, `model` | For a model call: `link`, `generate` or `repair`, and the model's ID |
+| `reason`, `detail` | Why, for example the rejection reason or the database's error |
+| `sql` | The SQL that was judged or run |
+| `row_count`, `duration_ms` | How many rows, how long |
+
+| `stage` | `decision` |
+|---|---|
+| `request` | `recorded` |
+| `model` | `ok`, `rate_limited`, `unavailable`, `error` |
+| `link` | `linked`, `fallback` (the model sees every allowed table) |
+| `allowlist` | `accepted`, `rejected` |
+| `cost` | `rejected` (over the cost limit, did not run) |
+| `execute` | `succeeded`, `failed` |
+| `route` | `filtered` (the data policy ruled out some models), or a move from [the table above](#the-model-chain-in-route) |
 
 ## Errors
 

@@ -503,3 +503,29 @@ On questions nobody tuned on, the agent scored 70.6% against 72.7% on tuning, an
 ### No measurable difference isn't a tie
 
 The chain got 240 and Gemini alone 247, p = 0.54. The interval runs from 3.4 points in the chain's favour to 7.4 in Gemini's. So the data can't separate them, and a real gap of a few points is still possible. What I can defend is the trade: about a third of the cost, slower, and no accuracy loss that 350 questions can detect.
+
+## M8: Streamlit UI
+
+### A UI should have no special powers
+
+The page imports no sqlwarden code. It calls the same HTTP API anyone else can, so it can't skip a check even if I write it badly. A test reads its imports to keep it that way. The cost is an extra process to start, and the API has to return everything the page needs. That cost found a real bug: the API was sending `NaN` as `null`.
+
+### Output is an attack surface too
+
+The safety layers protect the database from the SQL. They don't protect the browser from the data. If a cell holds `![](http://attacker/x)` and the page renders Markdown, the browser calls that address, with nobody clicking anything. So anything from the API is shown with elements that don't interpret it: `st.text`, `st.code`, `st.dataframe`. It's the same rule as for SQL: decide what's trusted, and treat the rest as plain data.
+
+### Check a tool's defaults before running it
+
+Streamlit listens on every network interface and sends usage statistics unless told not to. Our API has no login and relies on staying on 127.0.0.1, so a page open to the network would have undone that. The settings file sits next to the script, where Streamlit gives it priority over global settings.
+
+### Every interaction reruns the script
+
+Streamlit runs the whole file again on each click. A model call takes seconds and costs money, so a second click mid-request could pay twice and lose the first answer. The click only stores the request, the controls are disabled, and then the request runs once.
+
+### Progress you can trust comes from the log
+
+I could have animated fake phases on a timer. Then the page would say "checked" before anything was checked. The agent already writes an audit record at every stage, so a small wrapper passes each record to the real log and reports it only after the write worked. The agent doesn't know it's being watched, and nothing shows up that wasn't logged.
+
+### A stream sends its status before it knows the result
+
+With a normal response the server finishes first and then picks 200 or 503. With a stream, 200 has already gone out when the work starts. So a late failure has to travel inside the stream, as the last line, and the client must read that line. If the stream just stops, that's a failure too, not an answer.

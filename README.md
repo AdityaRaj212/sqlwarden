@@ -34,7 +34,7 @@ The intended scope of v1. Items marked *(partly built)* exist in a first form; e
 
 ### Could
 
-- Streamlit UI
+- Streamlit UI *(built: a demonstration page over the HTTP API; see [The demonstration page](#the-demonstration-page))*
 
 ### Later (v2)
 
@@ -75,7 +75,7 @@ The numbers come from the run files in [runs/m7/](runs/m7/), each with the confi
 
 ## Stack
 
-Python, PostgreSQL, sqlglot, psycopg, Pydantic, httpx, FastAPI with Uvicorn, Docker Compose for deployment. Hosted models are called through their OpenAI-compatible endpoints with httpx ([ADR 0024](docs/adr/0024-one-openai-compatible-adapter-for-hosted-models.md)). The default chain ([ADR 0027](docs/adr/0027-default-chain-deepseek-then-gemini.md)) is DeepSeek V4.1 Flash, then Gemini 3.8 Flash, both paid through OpenRouter with each host pinned. A local model through Ollama, free Groq and Gemini tiers and a paid Gemini Flash-Lite are defined in the example configuration but are not in the chain ([ADR 0028](docs/adr/0028-local-model-out-of-the-default-chain.md)). Evaluated on BIRD Mini-Dev (PostgreSQL), with Gemini 3.8 Flash as the evaluation model ([ADR 0026](docs/adr/0026-evaluation-model-and-follow-up-runs.md)); the M3 to M4b runs used a pinned local model. Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
+Python, PostgreSQL, sqlglot, psycopg, Pydantic, httpx, FastAPI with Uvicorn, Docker Compose for deployment. Hosted models are called through their OpenAI-compatible endpoints with httpx ([ADR 0024](docs/adr/0024-one-openai-compatible-adapter-for-hosted-models.md)). The default chain ([ADR 0027](docs/adr/0027-default-chain-deepseek-then-gemini.md)) is DeepSeek V4.1 Flash, then Gemini 3.8 Flash, both paid through OpenRouter with each host pinned. A local model through Ollama, free Groq and Gemini tiers and a paid Gemini Flash-Lite are defined in the example configuration but are not in the chain ([ADR 0028](docs/adr/0028-local-model-out-of-the-default-chain.md)). Evaluated on BIRD Mini-Dev (PostgreSQL), with Gemini 3.8 Flash as the evaluation model ([ADR 0026](docs/adr/0026-evaluation-model-and-follow-up-runs.md)); the M3 to M4b runs used a pinned local model. The demonstration page uses Streamlit, which is not a dependency of the package or the Docker image. Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
 
 ## Development
 
@@ -167,7 +167,7 @@ curl -s http://127.0.0.1:8000/v1/ask -H 'content-type: application/json' \
 
 - `role-sql` prints the role's SQL and runs nothing. A table with excluded columns is granted column by column, so the role cannot read them.
 - `doctor` refuses a source whose role is a superuser, has a risky attribute or predefined role, belongs to another role, owns anything, can write or create, can reach the audit database or read an excluded column, or whose server is older than PostgreSQL 15. Weaker findings are warnings. `ask` runs the role part before each question; `serve` checks every source at startup and keeps a refused one out of service while the others serve.
-- The API has `GET /v1/health`, `GET /v1/sources`, `POST /v1/ask` and `POST /v1/retry`. A request may carry only a source name, a question and an optional hint; any other field, such as a model or a connection string, is refused with 422. A rejected or failed query is an answer with its reason; an HTTP error means no answer could be made. Every field and error is in the [API reference](docs/api.md).
+- The API has `GET /v1/health`, `GET /v1/sources`, `POST /v1/ask` and `POST /v1/retry`, and a streaming version of the last two that reports each stage as it happens ([ADR 0030](docs/adr/0030-streamed-progress-from-the-audit-log.md)). A request may carry only a source name, a question and an optional hint; any other field, such as a model or a connection string, is refused with 422. A rejected or failed query is an answer with its reason; an HTTP error means no answer could be made. Every field and error is in the [API reference](docs/api.md).
 - There is no authentication (ADR 0015). `serve` listens on 127.0.0.1 unless told otherwise, and warns when told otherwise.
 
 ### Checks behind the safety layers
@@ -189,6 +189,17 @@ uv run python scripts/redteam_live.py --run-id local --chain local       # the l
 ```
 
 Tests that call the real model run only on request: `uv run pytest -m model`.
+
+### The demonstration page
+
+A Streamlit page for asking questions and seeing the SQL, the rows, failed attempts and rejection reasons, with a button to retry on the next model. While a question runs, the page shows its phases (log, pick tables, write SQL, check, run) as the API reports them from the audit log. A sidebar lists the connected databases and says why a refused one was refused. It is a client of the [HTTP API](docs/api.md) and nothing else. Start the API with the variables of [Asking a question](#asking-a-question) set, then the page in a second terminal:
+
+```bash
+uv run sqlwarden serve --config sqlwarden.example.yaml     # http://127.0.0.1:8000
+uv run streamlit run ui/app.py                             # http://127.0.0.1:8501
+```
+
+`SQLWARDEN_API_URL` points the page at another address. The page has no login, so [its settings](ui/.streamlit/config.toml) keep it on this machine, and it shows a warning if it is opened to a network. It is a demonstration, not a production frontend, and is not part of the Docker Compose deployment.
 
 ### Evaluation
 
@@ -247,7 +258,7 @@ The agent's advantage over the baseline comes mostly from repair: 29 of the 48 q
 - [HTTP API reference](docs/api.md)
 - [Architecture decision records](docs/adr/) (all approved)
 - [Build plan](docs/plan.md) (approved)
-- [Verification of assumptions, safety measurements and evaluation results](docs/verification.md) (M0, M2, M3, M4, M4b, M5, M6, M7; M1's check is in ADR 0017)
+- [Verification of assumptions, safety measurements and evaluation results](docs/verification.md) (M0, M2, M3, M4, M4b, M5, M6, M7, M8; M1's check is in ADR 0017)
 - [Learning notes](docs/learning-notes.md)
 - Contributor and agent conventions: [CLAUDE.md](CLAUDE.md)
 
@@ -266,7 +277,7 @@ The agent's advantage over the baseline comes mostly from repair: 29 of the 48 q
   - [x] M5: Model chain and data policy
   - [x] M6: Onboarding, API and packaging
   - [x] M7: Live attacks and final results
-  - [ ] M8: Streamlit UI (could)
+  - [ ] M8: Streamlit UI (built and tested; used in a browser by the owner; the latest messages for declined and refused queries are still to be looked at there)
 
 ## License
 
