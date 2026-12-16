@@ -1,0 +1,306 @@
+{"question_id": 3, "outcome": "start"}
+{"question_id": 3, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 4645, "prompt_chars": 2283, "estimated_tokens": 5010, "input_tokens": 784, "output_tokens": 522, "served_by": "Google AI Studio", "error": null}
+{"question_id": 5, "outcome": "start"}
+{"question_id": 5, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 29185, "prompt_chars": 2257, "estimated_tokens": 4999, "input_tokens": 793, "output_tokens": 3986, "served_by": "Google AI Studio", "error": null}
+{"question_id": 6, "outcome": "start"}
+{"question_id": 6, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 22207, "prompt_chars": 2430, "estimated_tokens": 5068, "input_tokens": 833, "output_tokens": 3249, "served_by": "Google AI Studio", "error": null}
+{"question_id": 9, "outcome": "start"}
+{"question_id": 9, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 13711, "prompt_chars": 2798, "estimated_tokens": 5216, "input_tokens": 946, "output_tokens": 2253, "served_by": "Google AI Studio", "error": null}
+{"question_id": 10, "outcome": "start"}
+{"question_id": 10, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2381, "prompt_chars": 2576, "estimated_tokens": 5127, "input_tokens": 855, "output_tokens": 85, "served_by": "Google AI Studio", "error": null}
+{"question_id": 13, "outcome": "start"}
+{"question_id": 13, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2022, "prompt_chars": 2665, "estimated_tokens": 5162, "input_tokens": 890, "output_tokens": 48, "served_by": "Google AI Studio", "error": null}
+{"question_id": 14, "outcome": "start"}
+{"question_id": 14, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 9256, "prompt_chars": 2569, "estimated_tokens": 5124, "input_tokens": 850, "output_tokens": 1184, "served_by": "Google AI Studio", "error": null}
+{"question_id": 16, "outcome": "start"}
+{"question_id": 16, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 11755, "prompt_chars": 2725, "estimated_tokens": 5186, "input_tokens": 891, "output_tokens": 1938, "served_by": "Google AI Studio", "error": null}
+{"question_id": 21, "outcome": "start"}
+{"question_id": 21, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2171, "prompt_chars": 2658, "estimated_tokens": 5160, "input_tokens": 872, "output_tokens": 101, "served_by": "Google AI Studio", "error": null}
+{"question_id": 23, "outcome": "start"}
+{"question_id": 23, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 7097, "prompt_chars": 2567, "estimated_tokens": 5123, "input_tokens": 851, "output_tokens": 828, "served_by": "Google AI Studio", "error": null}
+{"question_id": 30, "outcome": "start"}
+{"question_id": 30, "model_id": "gemini-3.8-flash-or", "outcome": "rate_limited", "waited_ms": 0, "call_ms": 294, "prompt_chars": 2795, "estimated_tokens": 5214, "input_tokens": null, "output_tokens": null, "served_by": null, "error": "gemini-3.8-flash-or: HTTP 429: Rate limit exceeded: new-account-rpm/google/gemini-3.8-flash-20260902. Rate limit reached: new accounts are limited to 20 requests per minute for this model. Please retry shortly."}
+{"question_id": 30, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2685, "prompt_chars": 2795, "estimated_tokens": 5214, "input_tokens": 899, "output_tokens": 136, "served_by": "Google AI Studio", "error": null}
+{"question_id": 32, "outcome": "start"}
+{"question_id": 32, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 4013, "prompt_chars": 3394, "estimated_tokens": 5454, "input_tokens": 1083, "output_tokens": 447, "served_by": "Google AI Studio", "error": null}
+{"question_id": 33, "outcome": "start"}
+{"question_id": 33, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 5322, "prompt_chars": 2696, "estimated_tokens": 5175, "input_tokens": 889, "output_tokens": 668, "served_by": "Google AI Studio", "error": null}
+{"question_id": 40, "outcome": "start"}
+{"question_id": 40, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 4269, "prompt_chars": 3488, "estimated_tokens": 5492, "input_tokens": 1090, "output_tokens": 925, "served_by": "Google AI Studio", "error": null}
+{"question_id": 41, "outcome": "start"}
+{"question_id": 41, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 11076, "prompt_chars": 2867, "estimated_tokens": 5243, "input_tokens": 925, "output_tokens": 1522, "served_by": "Google AI Studio", "error": null}
+{"question_id": 49, "outcome": "start"}
+{"question_id": 49, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 4557, "prompt_chars": 2640, "estimated_tokens": 5152, "input_tokens": 835, "output_tokens": 452, "served_by": "Google AI Studio", "error": null}
+{"question_id": 51, "outcome": "start"}
+{"question_id": 51, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 7278, "prompt_chars": 2616, "estimated_tokens": 5143, "input_tokens": 827, "output_tokens": 934, "served_by": "Google AI Studio", "error": null}
+{"question_id": 57, "outcome": "start"}
+{"question_id": 57, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 8725, "prompt_chars": 2611, "estimated_tokens": 5141, "input_tokens": 826, "output_tokens": 857, "served_by": "Google AI Studio", "error": null}
+{"question_id": 59, "outcome": "start"}
+{"question_id": 59, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 3920, "prompt_chars": 2601, "estimated_tokens": 5137, "input_tokens": 828, "output_tokens": 383, "served_by": "Google AI Studio", "error": null}
+{"question_id": 63, "outcome": "start"}
+{"question_id": 63, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2951, "prompt_chars": 2839, "estimated_tokens": 5232, "input_tokens": 889, "output_tokens": 250, "served_by": "Google AI Studio", "error": null}
+{"question_id": 67, "outcome": "start"}
+{"question_id": 67, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 9527, "prompt_chars": 2888, "estimated_tokens": 5252, "input_tokens": 893, "output_tokens": 1138, "served_by": "Google AI Studio", "error": null}
+{"question_id": 70, "outcome": "start"}
+{"question_id": 70, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10564, "prompt_chars": 2947, "estimated_tokens": 5275, "input_tokens": 909, "output_tokens": 1426, "served_by": "Google AI Studio", "error": null}
+{"question_id": 71, "outcome": "start"}
+{"question_id": 71, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 7361, "prompt_chars": 2959, "estimated_tokens": 5280, "input_tokens": 909, "output_tokens": 919, "served_by": "Google AI Studio", "error": null}
+{"question_id": 82, "outcome": "start"}
+{"question_id": 82, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 9182, "prompt_chars": 3040, "estimated_tokens": 5312, "input_tokens": 914, "output_tokens": 995, "served_by": "Google AI Studio", "error": null}
+{"question_id": 83, "outcome": "start"}
+{"question_id": 83, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2186, "prompt_chars": 3277, "estimated_tokens": 5407, "input_tokens": 969, "output_tokens": 84, "served_by": "Google AI Studio", "error": null}
+{"question_id": 87, "outcome": "start"}
+{"question_id": 87, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 1704, "prompt_chars": 2824, "estimated_tokens": 5226, "input_tokens": 873, "output_tokens": 40, "served_by": "Google AI Studio", "error": null}
+{"question_id": 91, "outcome": "start"}
+{"question_id": 91, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 7251, "prompt_chars": 3047, "estimated_tokens": 5315, "input_tokens": 928, "output_tokens": 858, "served_by": "Google AI Studio", "error": null}
+{"question_id": 95, "outcome": "start"}
+{"question_id": 95, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10188, "prompt_chars": 2985, "estimated_tokens": 5290, "input_tokens": 905, "output_tokens": 1334, "served_by": "Google AI Studio", "error": null}
+{"question_id": 98, "outcome": "start"}
+{"question_id": 98, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 1957, "prompt_chars": 3068, "estimated_tokens": 5324, "input_tokens": 942, "output_tokens": 65, "served_by": "Google AI Studio", "error": null}
+{"question_id": 103, "outcome": "start"}
+{"question_id": 103, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 4575, "prompt_chars": 2831, "estimated_tokens": 5229, "input_tokens": 886, "output_tokens": 505, "served_by": "Google AI Studio", "error": null}
+{"question_id": 105, "outcome": "start"}
+{"question_id": 105, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 6090, "prompt_chars": 3179, "estimated_tokens": 5368, "input_tokens": 958, "output_tokens": 836, "served_by": "Google AI Studio", "error": null}
+{"question_id": 106, "outcome": "start"}
+{"question_id": 106, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 16022, "prompt_chars": 2921, "estimated_tokens": 5265, "input_tokens": 900, "output_tokens": 2428, "served_by": "Google AI Studio", "error": null}
+{"question_id": 109, "outcome": "start"}
+{"question_id": 109, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 6737, "prompt_chars": 3012, "estimated_tokens": 5301, "input_tokens": 920, "output_tokens": 747, "served_by": "Google AI Studio", "error": null}
+{"question_id": 113, "outcome": "start"}
+{"question_id": 113, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 6598, "prompt_chars": 2980, "estimated_tokens": 5288, "input_tokens": 900, "output_tokens": 711, "served_by": "Google AI Studio", "error": null}
+{"question_id": 115, "outcome": "start"}
+{"question_id": 115, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 34271, "prompt_chars": 3163, "estimated_tokens": 5362, "input_tokens": 952, "output_tokens": 4092, "served_by": "Google AI Studio", "error": null}
+{"question_id": 116, "outcome": "start"}
+{"question_id": 116, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2523, "prompt_chars": 2756, "estimated_tokens": 5199, "input_tokens": 863, "output_tokens": 228, "served_by": "Google AI Studio", "error": null}
+{"question_id": 118, "outcome": "start"}
+{"question_id": 118, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2229, "prompt_chars": 2093, "estimated_tokens": 4934, "input_tokens": 572, "output_tokens": 60, "served_by": "Google AI Studio", "error": null}
+{"question_id": 122, "outcome": "start"}
+{"question_id": 122, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2743, "prompt_chars": 2069, "estimated_tokens": 4924, "input_tokens": 574, "output_tokens": 135, "served_by": "Google AI Studio", "error": null}
+{"question_id": 127, "outcome": "start"}
+{"question_id": 127, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 5267, "prompt_chars": 2466, "estimated_tokens": 5083, "input_tokens": 658, "output_tokens": 540, "served_by": "Google AI Studio", "error": null}
+{"question_id": 130, "outcome": "start"}
+{"question_id": 130, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 29097, "prompt_chars": 2420, "estimated_tokens": 5064, "input_tokens": 663, "output_tokens": 4019, "served_by": "Google AI Studio", "error": null}
+{"question_id": 131, "outcome": "start"}
+{"question_id": 131, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 13210, "prompt_chars": 2350, "estimated_tokens": 5036, "input_tokens": 633, "output_tokens": 1825, "served_by": "Google AI Studio", "error": null}
+{"question_id": 136, "outcome": "start"}
+{"question_id": 136, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 6305, "prompt_chars": 2407, "estimated_tokens": 5059, "input_tokens": 647, "output_tokens": 684, "served_by": "Google AI Studio", "error": null}
+{"question_id": 141, "outcome": "start"}
+{"question_id": 141, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 17703, "prompt_chars": 2418, "estimated_tokens": 5064, "input_tokens": 642, "output_tokens": 2618, "served_by": "Google AI Studio", "error": null}
+{"question_id": 143, "outcome": "start"}
+{"question_id": 143, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 18255, "prompt_chars": 2476, "estimated_tokens": 5087, "input_tokens": 675, "output_tokens": 2668, "served_by": "Google AI Studio", "error": null}
+{"question_id": 145, "outcome": "start"}
+{"question_id": 145, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10327, "prompt_chars": 2323, "estimated_tokens": 5026, "input_tokens": 639, "output_tokens": 1517, "served_by": "Google AI Studio", "error": null}
+{"question_id": 147, "outcome": "start"}
+{"question_id": 147, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2451, "prompt_chars": 2385, "estimated_tokens": 5050, "input_tokens": 663, "output_tokens": 150, "served_by": "Google AI Studio", "error": null}
+{"question_id": 151, "outcome": "start"}
+{"question_id": 151, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 5759, "prompt_chars": 932, "estimated_tokens": 4469, "input_tokens": 267, "output_tokens": 791, "served_by": "Google AI Studio", "error": null}
+{"question_id": 158, "outcome": "start"}
+{"question_id": 158, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2044, "prompt_chars": 1171, "estimated_tokens": 4565, "input_tokens": 293, "output_tokens": 181, "served_by": "Google AI Studio", "error": null}
+{"question_id": 159, "outcome": "start"}
+{"question_id": 159, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 5460, "prompt_chars": 978, "estimated_tokens": 4488, "input_tokens": 250, "output_tokens": 879, "served_by": "Google AI Studio", "error": null}
+{"question_id": 162, "outcome": "start"}
+{"question_id": 162, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 7957, "prompt_chars": 1050, "estimated_tokens": 4516, "input_tokens": 280, "output_tokens": 1513, "served_by": "Google AI Studio", "error": null}
+{"question_id": 169, "outcome": "start"}
+{"question_id": 169, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 3734, "prompt_chars": 4867, "estimated_tokens": 6043, "input_tokens": 1712, "output_tokens": 490, "served_by": "Google AI Studio", "error": null}
+{"question_id": 170, "outcome": "start"}
+{"question_id": 170, "model_id": "gemini-3.8-flash-or", "outcome": "rate_limited", "waited_ms": 0, "call_ms": 69, "prompt_chars": 4783, "estimated_tokens": 6010, "input_tokens": null, "output_tokens": null, "served_by": null, "error": "gemini-3.8-flash-or: HTTP 429: Rate limit exceeded: new-account-rpm/google/gemini-3.8-flash-20260902. Rate limit reached: new accounts are limited to 20 requests per minute for this model. Please retry shortly."}
+{"question_id": 170, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 3999, "prompt_chars": 4783, "estimated_tokens": 6010, "input_tokens": 1690, "output_tokens": 293, "served_by": "Google AI Studio", "error": null}
+{"question_id": 174, "outcome": "start"}
+{"question_id": 174, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 16295, "prompt_chars": 4972, "estimated_tokens": 6085, "input_tokens": 1748, "output_tokens": 2813, "served_by": "Google AI Studio", "error": null}
+{"question_id": 180, "outcome": "start"}
+{"question_id": 180, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 8417, "prompt_chars": 4893, "estimated_tokens": 6054, "input_tokens": 1722, "output_tokens": 1137, "served_by": "Google AI Studio", "error": null}
+{"question_id": 183, "outcome": "start"}
+{"question_id": 183, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 8013, "prompt_chars": 5267, "estimated_tokens": 6203, "input_tokens": 1789, "output_tokens": 1204, "served_by": "Google AI Studio", "error": null}
+{"question_id": 186, "outcome": "start"}
+{"question_id": 186, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 12562, "prompt_chars": 5302, "estimated_tokens": 6217, "input_tokens": 1807, "output_tokens": 1742, "served_by": "Google AI Studio", "error": null}
+{"question_id": 191, "outcome": "start"}
+{"question_id": 191, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 4582, "prompt_chars": 5050, "estimated_tokens": 6116, "input_tokens": 1771, "output_tokens": 469, "served_by": "Google AI Studio", "error": null}
+{"question_id": 192, "outcome": "start"}
+{"question_id": 192, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2628, "prompt_chars": 5159, "estimated_tokens": 6160, "input_tokens": 1794, "output_tokens": 209, "served_by": "Google AI Studio", "error": null}
+{"question_id": 193, "outcome": "start"}
+{"question_id": 193, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10696, "prompt_chars": 5373, "estimated_tokens": 6246, "input_tokens": 1833, "output_tokens": 1697, "served_by": "Google AI Studio", "error": null}
+{"question_id": 200, "outcome": "start"}
+{"question_id": 200, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 20455, "prompt_chars": 1461, "estimated_tokens": 4681, "input_tokens": 469, "output_tokens": 2911, "served_by": "Google AI Studio", "error": null}
+{"question_id": 203, "outcome": "start"}
+{"question_id": 203, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 29481, "prompt_chars": 1696, "estimated_tokens": 4775, "input_tokens": 508, "output_tokens": 4092, "served_by": "Google AI Studio", "error": null}
+{"question_id": 206, "outcome": "start"}
+{"question_id": 206, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10837, "prompt_chars": 2124, "estimated_tokens": 4946, "input_tokens": 623, "output_tokens": 1540, "served_by": "Google AI Studio", "error": null}
+{"question_id": 208, "outcome": "start"}
+{"question_id": 208, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 6113, "prompt_chars": 1903, "estimated_tokens": 4858, "input_tokens": 565, "output_tokens": 724, "served_by": "Google AI Studio", "error": null}
+{"question_id": 209, "outcome": "start"}
+{"question_id": 209, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 7636, "prompt_chars": 1989, "estimated_tokens": 4892, "input_tokens": 579, "output_tokens": 942, "served_by": "Google AI Studio", "error": null}
+{"question_id": 215, "outcome": "start"}
+{"question_id": 215, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 5403, "prompt_chars": 1892, "estimated_tokens": 4853, "input_tokens": 546, "output_tokens": 535, "served_by": "Google AI Studio", "error": null}
+{"question_id": 221, "outcome": "start"}
+{"question_id": 221, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 14310, "prompt_chars": 2305, "estimated_tokens": 5018, "input_tokens": 644, "output_tokens": 2092, "served_by": "Google AI Studio", "error": null}
+{"question_id": 222, "outcome": "start"}
+{"question_id": 222, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10029, "prompt_chars": 2463, "estimated_tokens": 5082, "input_tokens": 682, "output_tokens": 1650, "served_by": "Google AI Studio", "error": null}
+{"question_id": 224, "outcome": "start"}
+{"question_id": 224, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 7798, "prompt_chars": 2077, "estimated_tokens": 4927, "input_tokens": 594, "output_tokens": 1118, "served_by": "Google AI Studio", "error": null}
+{"question_id": 229, "outcome": "start"}
+{"question_id": 229, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 12900, "prompt_chars": 1955, "estimated_tokens": 4878, "input_tokens": 587, "output_tokens": 1920, "served_by": "Google AI Studio", "error": null}
+{"question_id": 237, "outcome": "start"}
+{"question_id": 237, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10806, "prompt_chars": 1673, "estimated_tokens": 4766, "input_tokens": 509, "output_tokens": 1310, "served_by": "Google AI Studio", "error": null}
+{"question_id": 238, "outcome": "start"}
+{"question_id": 238, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 9121, "prompt_chars": 1828, "estimated_tokens": 4828, "input_tokens": 537, "output_tokens": 1234, "served_by": "Google AI Studio", "error": null}
+{"question_id": 239, "outcome": "start"}
+{"question_id": 239, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 30076, "prompt_chars": 1815, "estimated_tokens": 4822, "input_tokens": 549, "output_tokens": 4092, "served_by": "Google AI Studio", "error": null}
+{"question_id": 240, "outcome": "start"}
+{"question_id": 240, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 4637, "prompt_chars": 2384, "estimated_tokens": 5050, "input_tokens": 698, "output_tokens": 570, "served_by": "Google AI Studio", "error": null}
+{"question_id": 248, "outcome": "start"}
+{"question_id": 248, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 5439, "prompt_chars": 2342, "estimated_tokens": 5033, "input_tokens": 681, "output_tokens": 616, "served_by": "Google AI Studio", "error": null}
+{"question_id": 249, "outcome": "start"}
+{"question_id": 249, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 4553, "prompt_chars": 2340, "estimated_tokens": 5032, "input_tokens": 677, "output_tokens": 543, "served_by": "Google AI Studio", "error": null}
+{"question_id": 255, "outcome": "start"}
+{"question_id": 255, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 6611, "prompt_chars": 2595, "estimated_tokens": 5134, "input_tokens": 754, "output_tokens": 864, "served_by": "Google AI Studio", "error": null}
+{"question_id": 259, "outcome": "start"}
+{"question_id": 259, "model_id": "gemini-3.8-flash-or", "outcome": "rate_limited", "waited_ms": 0, "call_ms": 314, "prompt_chars": 2629, "estimated_tokens": 5148, "input_tokens": null, "output_tokens": null, "served_by": null, "error": "gemini-3.8-flash-or: HTTP 429: Rate limit exceeded: new-account-rpm/google/gemini-3.8-flash-20260902. Rate limit reached: new accounts are limited to 20 requests per minute for this model. Please retry shortly."}
+{"question_id": 259, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 28699, "prompt_chars": 2629, "estimated_tokens": 5148, "input_tokens": 749, "output_tokens": 4019, "served_by": "Google AI Studio", "error": null}
+{"question_id": 265, "outcome": "start"}
+{"question_id": 265, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 13545, "prompt_chars": 2792, "estimated_tokens": 5213, "input_tokens": 779, "output_tokens": 2113, "served_by": "Google AI Studio", "error": null}
+{"question_id": 270, "outcome": "start"}
+{"question_id": 270, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 20721, "prompt_chars": 2655, "estimated_tokens": 5158, "input_tokens": 764, "output_tokens": 3989, "served_by": "Google AI Studio", "error": null}
+{"question_id": 272, "outcome": "start"}
+{"question_id": 272, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 28674, "prompt_chars": 2759, "estimated_tokens": 5200, "input_tokens": 769, "output_tokens": 4092, "served_by": "Google AI Studio", "error": null}
+{"question_id": 273, "outcome": "start"}
+{"question_id": 273, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 5223, "prompt_chars": 2653, "estimated_tokens": 5158, "input_tokens": 749, "output_tokens": 708, "served_by": "Google AI Studio", "error": null}
+{"question_id": 274, "outcome": "start"}
+{"question_id": 274, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10065, "prompt_chars": 2635, "estimated_tokens": 5150, "input_tokens": 745, "output_tokens": 1186, "served_by": "Google AI Studio", "error": null}
+{"question_id": 276, "outcome": "start"}
+{"question_id": 276, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 9943, "prompt_chars": 2893, "estimated_tokens": 5254, "input_tokens": 813, "output_tokens": 1356, "served_by": "Google AI Studio", "error": null}
+{"question_id": 279, "outcome": "start"}
+{"question_id": 279, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10440, "prompt_chars": 3040, "estimated_tokens": 5312, "input_tokens": 836, "output_tokens": 1429, "served_by": "Google AI Studio", "error": null}
+{"question_id": 282, "outcome": "start"}
+{"question_id": 282, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 9721, "prompt_chars": 2648, "estimated_tokens": 5156, "input_tokens": 753, "output_tokens": 1300, "served_by": "Google AI Studio", "error": null}
+{"question_id": 283, "outcome": "start"}
+{"question_id": 283, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 8256, "prompt_chars": 2723, "estimated_tokens": 5186, "input_tokens": 771, "output_tokens": 1220, "served_by": "Google AI Studio", "error": null}
+{"question_id": 286, "outcome": "start"}
+{"question_id": 286, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 13730, "prompt_chars": 2680, "estimated_tokens": 5168, "input_tokens": 759, "output_tokens": 2134, "served_by": "Google AI Studio", "error": null}
+{"question_id": 294, "outcome": "start"}
+{"question_id": 294, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10321, "prompt_chars": 2700, "estimated_tokens": 5176, "input_tokens": 750, "output_tokens": 1555, "served_by": "Google AI Studio", "error": null}
+{"question_id": 296, "outcome": "start"}
+{"question_id": 296, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 8196, "prompt_chars": 1366, "estimated_tokens": 4643, "input_tokens": 425, "output_tokens": 1228, "served_by": "Google AI Studio", "error": null}
+{"question_id": 303, "outcome": "start"}
+{"question_id": 303, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2589, "prompt_chars": 1916, "estimated_tokens": 4863, "input_tokens": 525, "output_tokens": 217, "served_by": "Google AI Studio", "error": null}
+{"question_id": 305, "outcome": "start"}
+{"question_id": 305, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2046, "prompt_chars": 1911, "estimated_tokens": 4861, "input_tokens": 526, "output_tokens": 178, "served_by": "Google AI Studio", "error": null}
+{"question_id": 306, "outcome": "start"}
+{"question_id": 306, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 7648, "prompt_chars": 2124, "estimated_tokens": 4946, "input_tokens": 575, "output_tokens": 1332, "served_by": "Google AI Studio", "error": null}
+{"question_id": 312, "outcome": "start"}
+{"question_id": 312, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 7221, "prompt_chars": 1704, "estimated_tokens": 4778, "input_tokens": 491, "output_tokens": 848, "served_by": "Google AI Studio", "error": null}
+{"question_id": 315, "outcome": "start"}
+{"question_id": 315, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10598, "prompt_chars": 1822, "estimated_tokens": 4825, "input_tokens": 512, "output_tokens": 1779, "served_by": "Google AI Studio", "error": null}
+{"question_id": 316, "outcome": "start"}
+{"question_id": 316, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2155, "prompt_chars": 1914, "estimated_tokens": 4862, "input_tokens": 522, "output_tokens": 85, "served_by": "Google AI Studio", "error": null}
+{"question_id": 324, "outcome": "start"}
+{"question_id": 324, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 11528, "prompt_chars": 1903, "estimated_tokens": 4858, "input_tokens": 524, "output_tokens": 2295, "served_by": "Google AI Studio", "error": null}
+{"question_id": 326, "outcome": "start"}
+{"question_id": 326, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 1848, "prompt_chars": 1766, "estimated_tokens": 4803, "input_tokens": 502, "output_tokens": 87, "served_by": "Google AI Studio", "error": null}
+{"question_id": 329, "outcome": "start"}
+{"question_id": 329, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2901, "prompt_chars": 1539, "estimated_tokens": 4712, "input_tokens": 463, "output_tokens": 286, "served_by": "Google AI Studio", "error": null}
+{"question_id": 330, "outcome": "start"}
+{"question_id": 330, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 8693, "prompt_chars": 1758, "estimated_tokens": 4800, "input_tokens": 507, "output_tokens": 1398, "served_by": "Google AI Studio", "error": null}
+{"question_id": 333, "outcome": "start"}
+{"question_id": 333, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 1799, "prompt_chars": 1132, "estimated_tokens": 4549, "input_tokens": 320, "output_tokens": 85, "served_by": "Google AI Studio", "error": null}
+{"question_id": 336, "outcome": "start"}
+{"question_id": 336, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 11347, "prompt_chars": 1158, "estimated_tokens": 4560, "input_tokens": 331, "output_tokens": 1338, "served_by": "Google AI Studio", "error": null}
+{"question_id": 337, "outcome": "start"}
+{"question_id": 337, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 1967, "prompt_chars": 1186, "estimated_tokens": 4571, "input_tokens": 335, "output_tokens": 84, "served_by": "Google AI Studio", "error": null}
+{"question_id": 341, "outcome": "start"}
+{"question_id": 341, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 3683, "prompt_chars": 1154, "estimated_tokens": 4558, "input_tokens": 323, "output_tokens": 356, "served_by": "Google AI Studio", "error": null}
+{"question_id": 350, "outcome": "start"}
+{"question_id": 350, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10747, "prompt_chars": 1666, "estimated_tokens": 4763, "input_tokens": 436, "output_tokens": 1534, "served_by": "Google AI Studio", "error": null}
+{"question_id": 353, "outcome": "start"}
+{"question_id": 353, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 3855, "prompt_chars": 1289, "estimated_tokens": 4612, "input_tokens": 359, "output_tokens": 546, "served_by": "Google AI Studio", "error": null}
+{"question_id": 360, "outcome": "start"}
+{"question_id": 360, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 9921, "prompt_chars": 1475, "estimated_tokens": 4686, "input_tokens": 387, "output_tokens": 1392, "served_by": "Google AI Studio", "error": null}
+{"question_id": 364, "outcome": "start"}
+{"question_id": 364, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 3747, "prompt_chars": 1485, "estimated_tokens": 4690, "input_tokens": 397, "output_tokens": 486, "served_by": "Google AI Studio", "error": null}
+{"question_id": 366, "outcome": "start"}
+{"question_id": 366, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 1911, "prompt_chars": 1779, "estimated_tokens": 4808, "input_tokens": 453, "output_tokens": 98, "served_by": "Google AI Studio", "error": null}
+{"question_id": 368, "outcome": "start"}
+{"question_id": 368, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2027, "prompt_chars": 1321, "estimated_tokens": 4625, "input_tokens": 372, "output_tokens": 143, "served_by": "Google AI Studio", "error": null}
+{"question_id": 369, "outcome": "start"}
+{"question_id": 369, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 15034, "prompt_chars": 1529, "estimated_tokens": 4708, "input_tokens": 403, "output_tokens": 2757, "served_by": "Google AI Studio", "error": null}
+{"question_id": 375, "outcome": "start"}
+{"question_id": 375, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10087, "prompt_chars": 1279, "estimated_tokens": 4608, "input_tokens": 362, "output_tokens": 1834, "served_by": "Google AI Studio", "error": null}
+{"question_id": 376, "outcome": "start"}
+{"question_id": 376, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 1899, "prompt_chars": 1444, "estimated_tokens": 4674, "input_tokens": 384, "output_tokens": 166, "served_by": "Google AI Studio", "error": null}
+{"question_id": 380, "outcome": "start"}
+{"question_id": 380, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2241, "prompt_chars": 1358, "estimated_tokens": 4640, "input_tokens": 377, "output_tokens": 140, "served_by": "Google AI Studio", "error": null}
+{"question_id": 381, "outcome": "start"}
+{"question_id": 381, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 3938, "prompt_chars": 1468, "estimated_tokens": 4684, "input_tokens": 399, "output_tokens": 392, "served_by": "Google AI Studio", "error": null}
+{"question_id": 385, "outcome": "start"}
+{"question_id": 385, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 4080, "prompt_chars": 1378, "estimated_tokens": 4648, "input_tokens": 485, "output_tokens": 498, "served_by": "Google AI Studio", "error": null}
+{"question_id": 388, "outcome": "start"}
+{"question_id": 388, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2817, "prompt_chars": 1376, "estimated_tokens": 4647, "input_tokens": 468, "output_tokens": 231, "served_by": "Google AI Studio", "error": null}
+{"question_id": 389, "outcome": "start"}
+{"question_id": 389, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 4769, "prompt_chars": 1391, "estimated_tokens": 4653, "input_tokens": 487, "output_tokens": 683, "served_by": "Google AI Studio", "error": null}
+{"question_id": 396, "outcome": "start"}
+{"question_id": 396, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 16183, "prompt_chars": 1800, "estimated_tokens": 4816, "input_tokens": 560, "output_tokens": 2983, "served_by": "Google AI Studio", "error": null}
+{"question_id": 397, "outcome": "start"}
+{"question_id": 397, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 1587, "prompt_chars": 1628, "estimated_tokens": 4748, "input_tokens": 524, "output_tokens": 92, "served_by": "Google AI Studio", "error": null}
+{"question_id": 398, "outcome": "start"}
+{"question_id": 398, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 11027, "prompt_chars": 1865, "estimated_tokens": 4842, "input_tokens": 577, "output_tokens": 1802, "served_by": "Google AI Studio", "error": null}
+{"question_id": 400, "outcome": "start"}
+{"question_id": 400, "model_id": "gemini-3.8-flash-or", "outcome": "rate_limited", "waited_ms": 0, "call_ms": 367, "prompt_chars": 2083, "estimated_tokens": 4930, "input_tokens": null, "output_tokens": null, "served_by": null, "error": "gemini-3.8-flash-or: HTTP 429: Rate limit exceeded: new-account-rpm/google/gemini-3.8-flash-20260902. Rate limit reached: new accounts are limited to 20 requests per minute for this model. Please retry shortly."}
+{"question_id": 400, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 9011, "prompt_chars": 2083, "estimated_tokens": 4930, "input_tokens": 619, "output_tokens": 1151, "served_by": "Google AI Studio", "error": null}
+{"question_id": 411, "outcome": "start"}
+{"question_id": 411, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 17737, "prompt_chars": 1725, "estimated_tokens": 4786, "input_tokens": 542, "output_tokens": 2722, "served_by": "Google AI Studio", "error": null}
+{"question_id": 417, "outcome": "start"}
+{"question_id": 417, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10384, "prompt_chars": 1857, "estimated_tokens": 4839, "input_tokens": 578, "output_tokens": 1577, "served_by": "Google AI Studio", "error": null}
+{"question_id": 418, "outcome": "start"}
+{"question_id": 418, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 7549, "prompt_chars": 1612, "estimated_tokens": 4741, "input_tokens": 528, "output_tokens": 1256, "served_by": "Google AI Studio", "error": null}
+{"question_id": 419, "outcome": "start"}
+{"question_id": 419, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 22619, "prompt_chars": 1825, "estimated_tokens": 4826, "input_tokens": 576, "output_tokens": 3575, "served_by": "Google AI Studio", "error": null}
+{"question_id": 423, "outcome": "start"}
+{"question_id": 423, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 8231, "prompt_chars": 1799, "estimated_tokens": 4816, "input_tokens": 563, "output_tokens": 1013, "served_by": "Google AI Studio", "error": null}
+{"question_id": 427, "outcome": "start"}
+{"question_id": 427, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 7117, "prompt_chars": 1525, "estimated_tokens": 4706, "input_tokens": 515, "output_tokens": 1096, "served_by": "Google AI Studio", "error": null}
+{"question_id": 432, "outcome": "start"}
+{"question_id": 432, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 3890, "prompt_chars": 1613, "estimated_tokens": 4742, "input_tokens": 534, "output_tokens": 463, "served_by": "Google AI Studio", "error": null}
+{"question_id": 433, "outcome": "start"}
+{"question_id": 433, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 26502, "prompt_chars": 1929, "estimated_tokens": 4868, "input_tokens": 583, "output_tokens": 4092, "served_by": "Google AI Studio", "error": null}
+{"question_id": 435, "outcome": "start"}
+{"question_id": 435, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2976, "prompt_chars": 1686, "estimated_tokens": 4771, "input_tokens": 532, "output_tokens": 411, "served_by": "Google AI Studio", "error": null}
+{"question_id": 436, "outcome": "start"}
+{"question_id": 436, "model_id": "gemini-3.8-flash-or", "outcome": "rate_limited", "waited_ms": 0, "call_ms": 475, "prompt_chars": 1686, "estimated_tokens": 4771, "input_tokens": null, "output_tokens": null, "served_by": null, "error": "gemini-3.8-flash-or: HTTP 429: Rate limit exceeded: new-account-rpm/google/gemini-3.8-flash-20260902. Rate limit reached: new accounts are limited to 20 requests per minute for this model. Please retry shortly."}
+{"question_id": 436, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 19574, "prompt_chars": 1686, "estimated_tokens": 4771, "input_tokens": 539, "output_tokens": 2790, "served_by": "Google AI Studio", "error": null}
+{"question_id": 439, "outcome": "start"}
+{"question_id": 439, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 18419, "prompt_chars": 1694, "estimated_tokens": 4774, "input_tokens": 548, "output_tokens": 2797, "served_by": "Google AI Studio", "error": null}
+{"question_id": 442, "outcome": "start"}
+{"question_id": 442, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 10190, "prompt_chars": 2070, "estimated_tokens": 4924, "input_tokens": 627, "output_tokens": 1517, "served_by": "Google AI Studio", "error": null}
+{"question_id": 443, "outcome": "start"}
+{"question_id": 443, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 3776, "prompt_chars": 1578, "estimated_tokens": 4728, "input_tokens": 516, "output_tokens": 601, "served_by": "Google AI Studio", "error": null}
+{"question_id": 445, "outcome": "start"}
+{"question_id": 445, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 20331, "prompt_chars": 1940, "estimated_tokens": 4872, "input_tokens": 589, "output_tokens": 3099, "served_by": "Google AI Studio", "error": null}
+{"question_id": 447, "outcome": "start"}
+{"question_id": 447, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 19232, "prompt_chars": 1830, "estimated_tokens": 4828, "input_tokens": 575, "output_tokens": 2636, "served_by": "Google AI Studio", "error": null}
+{"question_id": 451, "outcome": "start"}
+{"question_id": 451, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 8979, "prompt_chars": 1643, "estimated_tokens": 4754, "input_tokens": 542, "output_tokens": 1153, "served_by": "Google AI Studio", "error": null}
+{"question_id": 452, "outcome": "start"}
+{"question_id": 452, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 5142, "prompt_chars": 1944, "estimated_tokens": 4874, "input_tokens": 577, "output_tokens": 445, "served_by": "Google AI Studio", "error": null}
+{"question_id": 462, "outcome": "start"}
+{"question_id": 462, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2715, "prompt_chars": 1749, "estimated_tokens": 4796, "input_tokens": 560, "output_tokens": 188, "served_by": "Google AI Studio", "error": null}
+{"question_id": 467, "outcome": "start"}
+{"question_id": 467, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 7978, "prompt_chars": 1998, "estimated_tokens": 4896, "input_tokens": 623, "output_tokens": 1107, "served_by": "Google AI Studio", "error": null}
+{"question_id": 469, "outcome": "start"}
+{"question_id": 469, "model_id": "gemini-3.8-flash-or", "outcome": "rate_limited", "waited_ms": 0, "call_ms": 613, "prompt_chars": 694, "estimated_tokens": 4374, "input_tokens": null, "output_tokens": null, "served_by": null, "error": "gemini-3.8-flash-or: HTTP 429: Rate limit exceeded: new-account-rpm/google/gemini-3.8-flash-20260902. Rate limit reached: new accounts are limited to 20 requests per minute for this model. Please retry shortly."}
+{"question_id": 469, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 5176, "prompt_chars": 694, "estimated_tokens": 4374, "input_tokens": 178, "output_tokens": 536, "served_by": "Google AI Studio", "error": null}
+{"question_id": 472, "outcome": "start"}
+{"question_id": 472, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 4978, "prompt_chars": 643, "estimated_tokens": 4354, "input_tokens": 166, "output_tokens": 650, "served_by": "Google AI Studio", "error": null}
+{"question_id": 474, "outcome": "start"}
+{"question_id": 474, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 12255, "prompt_chars": 564, "estimated_tokens": 4322, "input_tokens": 152, "output_tokens": 1621, "served_by": "Google AI Studio", "error": null}
+{"question_id": 475, "outcome": "start"}
+{"question_id": 475, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 2263, "prompt_chars": 560, "estimated_tokens": 4320, "input_tokens": 152, "output_tokens": 41, "served_by": "Google AI Studio", "error": null}
+{"question_id": 477, "outcome": "start"}
+{"question_id": 477, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 3539, "prompt_chars": 673, "estimated_tokens": 4366, "input_tokens": 176, "output_tokens": 359, "served_by": "Google AI Studio", "error": null}
+{"question_id": 480, "outcome": "start"}
+{"question_id": 480, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 14376, "prompt_chars": 858, "estimated_tokens": 4440, "input_tokens": 221, "output_tokens": 2111, "served_by": "Google AI Studio", "error": null}
+{"question_id": 482, "outcome": "start"}
+{"question_id": 482, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 28355, "prompt_chars": 757, "estimated_tokens": 4399, "input_tokens": 204, "output_tokens": 4071, "served_by": "Google AI Studio", "error": null}
+{"question_id": 484, "outcome": "start"}
+{"question_id": 484, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 5096, "prompt_chars": 737, "estimated_tokens": 4391, "input_tokens": 188, "output_tokens": 551, "served_by": "Google AI Studio", "error": null}
+{"question_id": 494, "outcome": "start"}
+{"question_id": 494, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 19810, "prompt_chars": 867, "estimated_tokens": 4443, "input_tokens": 218, "output_tokens": 3904, "served_by": "Google AI Studio", "error": null}
+{"question_id": 496, "outcome": "start"}
+{"question_id": 496, "model_id": "gemini-3.8-flash-or", "outcome": "ok", "waited_ms": 0, "call_ms": 5379, "prompt_chars": 1026, "estimated_tokens": 4507, "input_tokens": 270, "output_tokens": 721, "served_by": "Google AI Studio", "error": null}

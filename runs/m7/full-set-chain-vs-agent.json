@@ -1,0 +1,240 @@
+{
+  "a": {
+    "name": "chain",
+    "parts": [
+      {
+        "run": "runs/m4b/chain-deepseek-gemini-tuning",
+        "split": "tuning",
+        "questions": 150,
+        "source_sha256": "900a0b4e739381877e160cae28cf0326cec794b8716191fa7211e3cc5ae24e04",
+        "prompt_template_sha256": "02865f1a6f8ad7473d2b425bf821da9e216bab13011b14dca0c2d0036a3576dd",
+        "config_hash": "947ed665d7e67f06d9b8133153db753a616d81926fba7ab32fc73f9005bba600",
+        "sessions": [
+          "2026-12-14T18:28:22+00:00"
+        ]
+      },
+      {
+        "run": "runs/m7/chain-held-out",
+        "split": "held-out",
+        "questions": 350,
+        "source_sha256": "20155331b254418be23d6ab18a7084e5d7f71bc67424399f6bd0c85bca25c30c",
+        "prompt_template_sha256": "02865f1a6f8ad7473d2b425bf821da9e216bab13011b14dca0c2d0036a3576dd",
+        "config_hash": "97f281a72785f28c81e036df12bab9618151faaed696686959bdac6bd9ec1dfb",
+        "sessions": [
+          "2026-12-15T17:06:17+00:00"
+        ]
+      }
+    ]
+  },
+  "b": {
+    "name": "agent",
+    "parts": [
+      {
+        "run": "runs/m5/models/gemini-3.8-flash-or-s2",
+        "split": "tuning, stage 2",
+        "questions": 150,
+        "source_sha256": "31ba0b9338dbad9411e8b11177cc179478e08049b67e1a9b8bb6014bd5f9ba81",
+        "prompt_template_sha256": "02865f1a6f8ad7473d2b425bf821da9e216bab13011b14dca0c2d0036a3576dd",
+        "config_hash": "20139ea3a108d15f65c0d9aa111c5564b9740a1f5ebf4ad0a81c425999b93ec2",
+        "sessions": [
+          "2026-12-14T13:52:15+00:00"
+        ]
+      },
+      {
+        "run": "runs/m7/agent-held-out",
+        "split": "held-out",
+        "questions": 350,
+        "source_sha256": "30679c48c31a8d77e923f13ee812eec2259b0a25e7dfb43f71c9c82ce09ee94a",
+        "prompt_template_sha256": "02865f1a6f8ad7473d2b425bf821da9e216bab13011b14dca0c2d0036a3576dd",
+        "config_hash": "20139ea3a108d15f65c0d9aa111c5564b9740a1f5ebf4ad0a81c425999b93ec2",
+        "sessions": [
+          "2026-12-15T15:38:52+00:00"
+        ]
+      }
+    ]
+  },
+  "comparison": {
+    "questions": 500,
+    "correct_a": 342,
+    "correct_b": 356,
+    "both": 281,
+    "only_a": 61,
+    "only_b": 75,
+    "neither": 83,
+    "p_value": 0.2648929904058214,
+    "interval": [
+      -0.072,
+      0.018
+    ],
+    "resamples": 10000,
+    "seed": 0,
+    "moved": {
+      "wrong_rows -> correct": [
+        3,
+        14,
+        16,
+        18,
+        43,
+        53,
+        66,
+        67,
+        71,
+        87,
+        100,
+        107,
+        118,
+        121,
+        122,
+        123,
+        124,
+        127,
+        130,
+        138,
+        139,
+        145,
+        148,
+        151,
+        154,
+        159,
+        175,
+        183,
+        188,
+        190,
+        211,
+        215,
+        216,
+        220,
+        224,
+        226,
+        228,
+        251,
+        258,
+        307,
+        336,
+        338,
+        339,
+        346,
+        349,
+        352,
+        354,
+        362,
+        364,
+        376,
+        379,
+        407,
+        411,
+        416,
+        425,
+        430,
+        434,
+        438,
+        455,
+        478,
+        479,
+        483,
+        491,
+        493
+      ],
+      "correct -> wrong_rows": [
+        8,
+        19,
+        24,
+        28,
+        38,
+        44,
+        46,
+        64,
+        69,
+        70,
+        72,
+        73,
+        77,
+        83,
+        88,
+        90,
+        95,
+        102,
+        105,
+        108,
+        134,
+        135,
+        152,
+        180,
+        214,
+        221,
+        236,
+        237,
+        238,
+        259,
+        260,
+        265,
+        266,
+        273,
+        277,
+        304,
+        306,
+        311,
+        319,
+        325,
+        328,
+        369,
+        383,
+        406,
+        421,
+        448,
+        452,
+        485,
+        496,
+        497,
+        499
+      ],
+      "wrong_columns -> correct": [
+        2,
+        165,
+        187,
+        218,
+        249,
+        299,
+        300,
+        335,
+        342
+      ],
+      "correct -> rejected": [
+        93,
+        233,
+        385,
+        394,
+        399,
+        414,
+        420,
+        428,
+        457
+      ],
+      "wrong_rows -> rejected": [
+        205,
+        327,
+        392,
+        393,
+        404,
+        439
+      ],
+      "database_error -> rejected": [
+        85,
+        146
+      ],
+      "rejected -> correct": [
+        400,
+        447
+      ],
+      "wrong_columns -> wrong_rows": [
+        150
+      ],
+      "correct -> wrong_columns": [
+        213
+      ],
+      "database_error -> wrong_rows": [
+        462
+      ]
+    }
+  }
+}

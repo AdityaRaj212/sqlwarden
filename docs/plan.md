@@ -1,6 +1,6 @@
 # Build plan
 
-Status: **approved, Phase 2** (2026-12-04). M0 to M5 are complete (see [verification.md](verification.md)). M4b was added and approved on 2026-12-09, with ADRs 0018 to 0020 (0020 superseded by 0021, approved the same day), and completed on 2026-12-10 with ADRs 0022 and 0023. M5 started on 2026-12-10 with [ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md); its code is built, and the first chain run (free tiers only) was made on 2026-12-11. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05. M6b was dropped on 2026-12-14 at the owner's decision; its measurements moved into M5's close-out ([ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md), accepted 2026-12-15). M5 was completed on 2026-12-15. M6 was completed on 2026-12-15, with [ADR 0029](adr/0029-user-retry-with-a-signed-token.md) (user retry).
+Status: **approved, Phase 2** (2026-12-04). M0 to M5 are complete (see [verification.md](verification.md)). M4b was added and approved on 2026-12-09, with ADRs 0018 to 0020 (0020 superseded by 0021, approved the same day), and completed on 2026-12-10 with ADRs 0022 and 0023. M5 started on 2026-12-10 with [ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md); its code is built, and the first chain run (free tiers only) was made on 2026-12-11. M1 and M5 adapter tasks changed by [ADR 0017](adr/0017-local-model-through-ollama-native-api.md) on 2026-12-05. M6b was dropped on 2026-12-14 at the owner's decision; its measurements moved into M5's close-out ([ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md), accepted 2026-12-15). M5 was completed on 2026-12-15. M6 was completed on 2026-12-15, with [ADR 0029](adr/0029-user-retry-with-a-signed-token.md) (user retry). M7 started on 2026-12-15, without widening the allowlist (owner's decision; see TODO), and was completed on 2026-12-16.
 
 Based on [requirements.md](requirements.md), [design.md](design.md) and the records in [adr/](adr/).
 
@@ -277,6 +277,8 @@ The guide was followed step by step on a fresh sample database, through the defa
 
 **Goal:** evidence for the claims the project makes.
 
+**Status:** complete (2026-12-16). Done: the live red-team mode and its runs on the local model, the served chain and Gemini alone, S12 and S13 end to end, the scenario map, held-out support for chain runs (which stop, and resume later, when a provider refuses a call), the full-set and summary-check script, the three held-out runs, and the published results ([verification.md](verification.md#m7-live-attacks-and-final-results)). The Gemini attacks and the held-out runs cost $5.15 at 2026 prices.
+
 **Tasks**
 - Live-agent red-team mode, including poisoned data (S4, S5); S12 and S13 end to end.
 - Final held-out and full-set evaluation runs, once each, on the evaluation model of [ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md): the agent, the baseline and the served chain of [ADR 0027](adr/0027-default-chain-deepseek-then-gemini.md). About $10 for the 350 held-out questions at the 2027 price, from the tuning runs' costs: agent about $4.50, baseline about $3.70, chain about $1.50.
@@ -320,6 +322,8 @@ Open items that are not yet a milestone task. Each is decided by the owner and, 
   - measure again by ADR 0026's rule.
 
   Decide before the M7 held-out runs, so the final numbers describe what ships. A change after the tuning runs also means the M7 full-set figure needs the tuning questions run again (about $4 at the 2027 price).
+
+  **Decided 2026-12-15 by the owner: not widened before M7.** The budget left (about $9 of OpenRouter credit) covers M7 or the widening with its re-measurement, not comfortably both. The M7 results are reported with this allowlist, and the rejections it causes are listed as a known gap: on the held-out split 23 agent answers, 8 chain answers and 88 baseline answers ended as a rejection. The item stays open. The held-out split has now been used, so a later change is measured on the tuning split, and a second held-out run would have to be reported as a second look.
 
 ## Traceability
 

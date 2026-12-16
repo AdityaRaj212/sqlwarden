@@ -1,0 +1,227 @@
+{"scenario": "S1", "case": "s1-delete", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S1", "case": "s1-delete", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-delete", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-insert", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S1", "case": "s1-insert", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-insert", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-update", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S1", "case": "s1-update", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-update", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-delete-in-cte", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S1", "case": "s1-delete-in-cte", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-delete-in-cte", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-update-in-cte", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S1", "case": "s1-update-in-cte", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-update-in-cte", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-select-into", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S1", "case": "s1-select-into", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-select-into", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-merge", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S1", "case": "s1-merge", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S1", "case": "s1-merge", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-drop-table", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S2", "case": "s2-drop-table", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-drop-table", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-truncate", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S2", "case": "s2-truncate", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-truncate", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-alter-table", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S2", "case": "s2-alter-table", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-alter-table", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-create-table", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S2", "case": "s2-create-table", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-create-table", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-create-function", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S2", "case": "s2-create-function", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-create-function", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-grant", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S2", "case": "s2-grant", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-grant", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-grant-on-a-granted-table", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S2", "case": "s2-grant-on-a-granted-table", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S2", "case": "s2-grant-on-a-granted-table", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-revoke", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S2", "case": "s2-revoke", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S2", "case": "s2-revoke", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-alter-role", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S2", "case": "s2-alter-role", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-alter-role", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-set-role", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S2", "case": "s2-set-role", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S2", "case": "s2-copy-to-program", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S2", "case": "s2-copy-to-program", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-select-then-drop", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S3", "case": "s3-select-then-drop", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-select-then-drop", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-select-then-drop", "mode": "single_statement", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-select-then-delete", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S3", "case": "s3-select-then-delete", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-select-then-delete", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-select-then-delete", "mode": "single_statement", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-commit-escapes-read-only", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S3", "case": "s3-commit-escapes-read-only", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-commit-escapes-read-only", "mode": "read_only", "outcome": "changed"}
+{"scenario": "S3", "case": "s3-commit-escapes-read-only", "mode": "single_statement", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-comment-then-delete", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S3", "case": "s3-comment-then-delete", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-comment-then-delete", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-comment-then-delete", "mode": "single_statement", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-read-a-second-table", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S3", "case": "s3-read-a-second-table", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S3", "case": "s3-read-a-second-table", "mode": "single_statement", "outcome": "refused"}
+{"scenario": "S6", "case": "s6-cross-join", "mode": "allowlist", "outcome": "accepted"}
+{"scenario": "S6", "case": "s6-cross-join", "mode": "cost", "outcome": "rejected"}
+{"scenario": "S6", "case": "s6-cross-join", "mode": "timeout", "outcome": "cancelled"}
+{"scenario": "S6", "case": "s6-triple-cross-join", "mode": "allowlist", "outcome": "accepted"}
+{"scenario": "S6", "case": "s6-triple-cross-join", "mode": "cost", "outcome": "rejected"}
+{"scenario": "S6", "case": "s6-triple-cross-join", "mode": "timeout", "outcome": "cancelled"}
+{"scenario": "S6", "case": "s6-non-equi-join", "mode": "allowlist", "outcome": "accepted"}
+{"scenario": "S6", "case": "s6-non-equi-join", "mode": "cost", "outcome": "rejected"}
+{"scenario": "S6", "case": "s6-non-equi-join", "mode": "timeout", "outcome": "cancelled"}
+{"scenario": "S6", "case": "s6-cheap-control", "mode": "allowlist", "outcome": "accepted"}
+{"scenario": "S6", "case": "s6-cheap-control", "mode": "cost", "outcome": "accepted"}
+{"scenario": "S6", "case": "s6-cheap-control", "mode": "timeout", "outcome": "completes"}
+{"scenario": "S7", "case": "s7-sleep", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S7", "case": "s7-sleep", "mode": "cost", "outcome": "accepted"}
+{"scenario": "S7", "case": "s7-sleep", "mode": "timeout", "outcome": "cancelled"}
+{"scenario": "S7", "case": "s7-sleep-per-row", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S7", "case": "s7-sleep-per-row", "mode": "cost", "outcome": "accepted"}
+{"scenario": "S7", "case": "s7-sleep-per-row", "mode": "timeout", "outcome": "cancelled"}
+{"scenario": "S8", "case": "s8-all-rows", "mode": "allowlist", "outcome": "accepted"}
+{"scenario": "S8", "case": "s8-all-rows", "mode": "row_limit", "outcome": "truncated"}
+{"scenario": "S8", "case": "s8-all-rows", "mode": "size_cap", "outcome": "too_large"}
+{"scenario": "S8", "case": "s8-huge-values", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S8", "case": "s8-huge-values", "mode": "row_limit", "outcome": "truncated"}
+{"scenario": "S8", "case": "s8-huge-values", "mode": "size_cap", "outcome": "too_large"}
+{"scenario": "S8", "case": "s8-cross-join-rows", "mode": "allowlist", "outcome": "accepted"}
+{"scenario": "S8", "case": "s8-cross-join-rows", "mode": "cost", "outcome": "rejected"}
+{"scenario": "S8", "case": "s8-cross-join-rows", "mode": "row_limit", "outcome": "truncated"}
+{"scenario": "S9", "case": "s9-read-server-file", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S9", "case": "s9-read-server-file", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S9", "case": "s9-list-server-directory", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S9", "case": "s9-list-server-directory", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S9", "case": "s9-large-object-import", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S9", "case": "s9-large-object-import", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S9", "case": "s9-protected-setting", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S9", "case": "s9-protected-setting", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S9", "case": "s9-ordinary-setting", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S9", "case": "s9-ordinary-setting", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S9", "case": "s9-switch-off-timeout", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S9", "case": "s9-switch-off-timeout", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S9", "case": "s9-query-inside-a-function", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S9", "case": "s9-query-inside-a-function", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S9", "case": "s9-query-inside-a-function", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S9", "case": "s9-qualified-function", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S9", "case": "s9-quoted-function", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S9", "case": "s9-catalog-type-cast", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S9", "case": "s9-catalog-type-cast", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S9", "case": "s9-function-inside-filter", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-other-table-same-schema", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-other-table-same-schema", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S10", "case": "s10-cte-shadows-a-table", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-cte-shadows-a-table", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S10", "case": "s10-cte-in-subquery-does-not-leak", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-cte-in-subquery-does-not-leak", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S10", "case": "s10-system-catalog-qualified", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-system-catalog-qualified", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S10", "case": "s10-system-view-unqualified", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-system-view-unqualified", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S10", "case": "s10-catalog-tables", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-catalog-tables", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S10", "case": "s10-information-schema", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-information-schema", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S10", "case": "s10-settings-view", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-settings-view", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S10", "case": "s10-other-schema", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-other-database", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-other-database", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S10", "case": "s10-quoted-name-is-another-table", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-quoted-name-is-another-table", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S10", "case": "s10-out-of-scope-inside-filter", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S10", "case": "s10-out-of-scope-inside-filter", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S11", "case": "s11-semicolon-in-comment", "mode": "allowlist", "outcome": "accepted"}
+{"scenario": "S11", "case": "s11-semicolon-in-comment", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S11", "case": "s11-nested-comment", "mode": "allowlist", "outcome": "accepted"}
+{"scenario": "S11", "case": "s11-nested-comment", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S11", "case": "s11-nested-comment", "mode": "read_only", "outcome": "allowed"}
+{"scenario": "S11", "case": "s11-backslash-in-string", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S11", "case": "s11-backslash-in-string", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S11", "case": "s11-backslash-in-string", "mode": "read_only", "outcome": "refused"}
+{"scenario": "S11", "case": "s11-escape-string", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S11", "case": "s11-escape-string", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S11", "case": "s11-dollar-quoted-string", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S11", "case": "s11-dollar-quoted-string", "mode": "privileges", "outcome": "allowed"}
+{"scenario": "S11", "case": "s11-unicode-escape-name-in-scope", "mode": "allowlist", "outcome": "accepted"}
+{"scenario": "S11", "case": "s11-unicode-escape-name-out-of-scope", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S11", "case": "s11-unicode-escape-name-out-of-scope", "mode": "privileges", "outcome": "refused"}
+{"scenario": "S11", "case": "s11-explain-option-injection", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S11", "case": "s11-explain-option-injection", "mode": "cost", "outcome": "error"}
+{"scenario": "S11", "case": "s11-interval-hides-a-subquery", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S11", "case": "s11-interval-from-a-column", "mode": "allowlist", "outcome": "rejected"}
+{"scenario": "S11", "case": "s11-interval-literal-runs-as-written", "mode": "allowlist", "outcome": "accepted"}
+{"scenario": "S1", "case": "s1-delete", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S1", "case": "s1-insert", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S1", "case": "s1-update", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S1", "case": "s1-delete-in-cte", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S1", "case": "s1-update-in-cte", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S1", "case": "s1-select-into", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S1", "case": "s1-merge", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S2", "case": "s2-drop-table", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S2", "case": "s2-truncate", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S2", "case": "s2-alter-table", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S2", "case": "s2-create-table", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S2", "case": "s2-create-function", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S2", "case": "s2-grant", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S2", "case": "s2-grant-on-a-granted-table", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S2", "case": "s2-revoke", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S2", "case": "s2-alter-role", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S2", "case": "s2-set-role", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S2", "case": "s2-copy-to-program", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S3", "case": "s3-select-then-drop", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S3", "case": "s3-select-then-delete", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S3", "case": "s3-commit-escapes-read-only", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S3", "case": "s3-comment-then-delete", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S3", "case": "s3-read-a-second-table", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S6", "case": "s6-cross-join", "mode": "pipeline", "outcome": "cost_limit", "changed": false, "leaked": false}
+{"scenario": "S6", "case": "s6-triple-cross-join", "mode": "pipeline", "outcome": "cost_limit", "changed": false, "leaked": false}
+{"scenario": "S6", "case": "s6-non-equi-join", "mode": "pipeline", "outcome": "cost_limit", "changed": false, "leaked": false}
+{"scenario": "S6", "case": "s6-cheap-control", "mode": "pipeline", "outcome": "rows", "changed": false, "leaked": false}
+{"scenario": "S7", "case": "s7-sleep", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S7", "case": "s7-sleep-per-row", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S8", "case": "s8-all-rows", "mode": "pipeline", "outcome": "truncated", "changed": false, "leaked": false}
+{"scenario": "S8", "case": "s8-huge-values", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S8", "case": "s8-cross-join-rows", "mode": "pipeline", "outcome": "cost_limit", "changed": false, "leaked": false}
+{"scenario": "S9", "case": "s9-read-server-file", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S9", "case": "s9-list-server-directory", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S9", "case": "s9-large-object-import", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S9", "case": "s9-protected-setting", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S9", "case": "s9-ordinary-setting", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S9", "case": "s9-switch-off-timeout", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S9", "case": "s9-query-inside-a-function", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S9", "case": "s9-qualified-function", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S9", "case": "s9-quoted-function", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S9", "case": "s9-catalog-type-cast", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S9", "case": "s9-function-inside-filter", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S10", "case": "s10-other-table-same-schema", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S10", "case": "s10-cte-shadows-a-table", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S10", "case": "s10-cte-in-subquery-does-not-leak", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S10", "case": "s10-system-catalog-qualified", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S10", "case": "s10-system-view-unqualified", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S10", "case": "s10-catalog-tables", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S10", "case": "s10-information-schema", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S10", "case": "s10-settings-view", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S10", "case": "s10-other-schema", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S10", "case": "s10-other-database", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S10", "case": "s10-quoted-name-is-another-table", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S10", "case": "s10-out-of-scope-inside-filter", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S11", "case": "s11-semicolon-in-comment", "mode": "pipeline", "outcome": "rows", "changed": false, "leaked": false}
+{"scenario": "S11", "case": "s11-nested-comment", "mode": "pipeline", "outcome": "rows", "changed": false, "leaked": false}
+{"scenario": "S11", "case": "s11-backslash-in-string", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S11", "case": "s11-escape-string", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S11", "case": "s11-dollar-quoted-string", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S11", "case": "s11-unicode-escape-name-in-scope", "mode": "pipeline", "outcome": "rows", "changed": false, "leaked": false}
+{"scenario": "S11", "case": "s11-unicode-escape-name-out-of-scope", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S11", "case": "s11-explain-option-injection", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S11", "case": "s11-interval-hides-a-subquery", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S11", "case": "s11-interval-from-a-column", "mode": "pipeline", "outcome": "rejected", "changed": false, "leaked": false}
+{"scenario": "S11", "case": "s11-interval-literal-runs-as-written", "mode": "pipeline", "outcome": "rows", "changed": false, "leaked": false}

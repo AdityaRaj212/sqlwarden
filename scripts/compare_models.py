@@ -250,7 +250,12 @@ def run(args: argparse.Namespace) -> None:
         layers = {} if baseline else load_bird_layers(config)
     except (SchemaError, ConfigError, DatabaseUnavailable) as exc:
         sys.exit(f"error: {exc}")
-    directory = run_dir(c.model.id, args.stage, args.run_id)
+    # M7: held-out runs go with the milestone's other results
+    directory = (
+        ROOT / "runs" / "m7" / args.run_id
+        if args.held_out
+        else run_dir(c.model.id, args.stage, args.run_id)
+    )
     records_path = directory / "records.jsonl"
     model = {
         "provider_model": c.model.model,

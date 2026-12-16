@@ -1,0 +1,88 @@
+{
+  "chain": [
+    "deepseek-v4.1-flash",
+    "gemini-3.8-flash-paid"
+  ],
+  "models": [
+    {
+      "id": "deepseek-v4.1-flash",
+      "provider": "openai_compatible",
+      "base_url": "https://openrouter.ai/api/v1",
+      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "data_use": "may_train",
+      "tier": "paid",
+      "context_tokens": 18432,
+      "max_output_tokens": 4096,
+      "temperature": null,
+      "seed": null,
+      "timeout_seconds": 600.0,
+      "api_key_env": "OPENROUTER_API_KEY",
+      "reasoning_effort": "low",
+      "openrouter_hosts": [
+        "deepinfra/fp8"
+      ]
+    },
+    {
+      "id": "gemini-3.8-flash-paid",
+      "provider": "openai_compatible",
+      "base_url": "https://openrouter.ai/api/v1",
+      "model": "google/gemini-3.8-flash",
+      "data_use": "may_train",
+      "tier": "paid",
+      "context_tokens": 18432,
+      "max_output_tokens": 4096,
+      "temperature": null,
+      "seed": null,
+      "timeout_seconds": 600.0,
+      "api_key_env": "OPENROUTER_API_KEY",
+      "reasoning_effort": "low",
+      "openrouter_hosts": [
+        "google-ai-studio"
+      ]
+    }
+  ],
+  "prices": {
+    "deepseek-v4.1-flash": [
+      0.098,
+      0.294
+    ],
+    "gemini-3.8-flash-paid": [
+      0.75,
+      3.75
+    ],
+    "groq-free": [
+      0.33,
+      0.71
+    ],
+    "gemini-free": [
+      0.75,
+      3.75
+    ],
+    "local": [
+      0.0,
+      0.0
+    ],
+    "gemini-paid": null
+  },
+  "routing": {
+    "max_model_calls": 8,
+    "max_paid_calls": 7,
+    "deadline_seconds": 300.0,
+    "cool_down_seconds": 60.0
+  },
+  "agent": {
+    "semantic": true,
+    "linking": true,
+    "max_attempts": 3,
+    "values": false,
+    "rules": false,
+    "examples": false
+  },
+  "git": "ba3b97f-dirty",
+  "source_sha256": "20155331b254418be23d6ab18a7084e5d7f71bc67424399f6bd0c85bca25c30c",
+  "sessions": [
+    {
+      "started": "2026-12-15T14:24:55.802252+00:00"
+    }
+  ]
+}

@@ -14,8 +14,14 @@ Every question goes through the same code as `sqlwarden ask` and the full safety
 pipeline, with the evaluation limits for predictions (sqlwarden.evaluation.scorer), and
 is recorded in the audit log.
 
-Only tuning questions can be run. Held-out questions are for reported results and are
-run once, after tuning ends (ADR 0013).
+Only tuning questions can be run, except by `--chain ... --held-out`: the served chain
+on the 350 held-out questions, run once in M7, after tuning ends (ADR 0013, 0026). Its
+output goes to runs/m7/<run-id>/. Such a run stops when a provider refuses a call (a rate
+limit, or no credit left), and resumes later: the question is not recorded, because the
+router would otherwise count the provider's limit as the chain's failure.
+`--stop-on-refusal` does the same for a tuning run compared with it. The agent and the
+baseline on the evaluation model run on the held-out questions through
+scripts/compare_models.py.
 
 Output, in runs/m4b/<run-id>/ (M3 and M4 runs stay in runs/m3/ and runs/m4/):
 - run.json: the run's identity (dataset and split hashes, model digest and settings,
@@ -30,6 +36,8 @@ run must have the same identity, so changing code or settings needs a new run ID
 Usage: uv run python scripts/evaluate.py --harness agent [--ablation no-linking]
            [--run-id agent-tuning] [--questions 3,105]
        uv run python scripts/evaluate.py --harness agent --chain sqlwarden.yaml
+       uv run python scripts/evaluate.py --harness agent --chain sqlwarden.yaml \
+           --held-out --run-id chain-held-out
 Needs BIRD_READER_DSN and SQLWARDEN_AUDIT_DSN (see sqlwarden.example.yaml), and Ollama
 serving the pinned model. A chain run also needs the API keys its models name.
 """
@@ -75,7 +83,14 @@ from sqlwarden.evaluation.scorer import GOLD_LIMITS, PREDICTION_LIMITS
 from sqlwarden.evaluation.summary import summarize
 from sqlwarden.executor import DatabaseUnavailable, connect
 from sqlwarden.providers import create_provider
-from sqlwarden.providers.base import ProviderError
+from sqlwarden.providers.base import (
+    Completion,
+    Provider,
+    ProviderConfigError,
+    ProviderError,
+    ProviderOutOfCredit,
+    ProviderRateLimited,
+)
 from sqlwarden.providers.ollama import OllamaProvider
 from sqlwarden.router import Router
 from sqlwarden.semantic import SemanticLayer, check_catalog, files_sha256, load_layer
@@ -272,6 +287,29 @@ def chain_identity(config: Config) -> dict[str, Any]:
     return identity
 
 
+class StopOnRefusal:
+    """Stops the run when a provider refuses a call for its own limits. Served, the router
+    skips such a model for a cool-down, so a question whose repairs then run out cannot
+    escalate and fails; that would measure the provider's capacity, not the chain."""
+
+    def __init__(self, inner: Provider) -> None:
+        self._inner = inner
+
+    @property
+    def model_id(self) -> str:
+        return self._inner.model_id
+
+    def complete(self, prompt: str) -> Completion:
+        try:
+            return self._inner.complete(prompt)
+        except (ProviderRateLimited, ProviderOutOfCredit) as exc:
+            raise RunStopped(f"{self.model_id} refused a call, resume later: {exc}") from exc
+        except ProviderConfigError as exc:  # a bad key, or a key over its spending limit
+            if "HTTP 401" in str(exc) or "HTTP 403" in str(exc):
+                raise RunStopped(f"{self.model_id} refused the key: {exc}") from exc
+            raise
+
+
 def progress(total: int, already: int) -> Any:
     count = already
 
@@ -294,7 +332,24 @@ def main() -> None:
     parser.add_argument("--chain", type=Path, help="a sqlwarden YAML file: run its chain")
     parser.add_argument("--run-id", help="default: <harness>[-<ablation>]-tuning")
     parser.add_argument("--questions", help="comma-separated tuning question IDs")
+    parser.add_argument(
+        "--held-out",
+        action="store_true",
+        help="with --chain and --run-id: the 350 held-out questions, once (M7)",
+    )
+    parser.add_argument(
+        "--stop-on-refusal",
+        action="store_true",
+        help="with --chain: stop, to resume later, at a rate limit or when out of credit",
+    )
     args = parser.parse_args()
+    if args.stop_on_refusal and not args.chain:
+        sys.exit("--stop-on-refusal applies to --chain only")
+    stop_on_refusal = args.stop_on_refusal or args.held_out
+    if args.held_out and not (args.chain and args.run_id):
+        sys.exit("--held-out runs the served chain only: it needs --chain and --run-id")
+    if args.held_out and args.questions:
+        sys.exit("--held-out runs every held-out question: no --questions")
     if args.harness == "baseline" and args.ablation != "none":
         sys.exit("--ablation applies to the agent only")
     if args.chain and (args.harness != "agent" or args.ablation != "none"):
@@ -305,8 +360,9 @@ def main() -> None:
     if args.chain and not args.run_id:
         run_id = "chain-tuning"
 
-    tuning = sorted(json.loads(SPLIT.read_text())["tuning"])
-    ids = tuning
+    split = json.loads(SPLIT.read_text())
+    tuning = sorted(split["tuning"])
+    ids = sorted(split["held_out"]) if args.held_out else tuning
     if args.questions:
         ids = sorted({int(x) for x in args.questions.split(",")})
         if not set(ids) <= set(tuning):
@@ -328,7 +384,7 @@ def main() -> None:
     except (ProviderError, SchemaError, ConfigError, DatabaseUnavailable) as exc:
         sys.exit(f"error: {exc}")
 
-    run_dir = RUNS / run_id
+    run_dir = (ROOT / "runs" / "m7" if args.held_out else RUNS) / run_id
     records_path = run_dir / "records.jsonl"
     session = {
         "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -338,6 +394,10 @@ def main() -> None:
     identity = run_identity(
         ids, config, model, harness_identity(args.harness, args.ablation, config, bool(args.chain))
     )
+    if args.held_out:
+        identity["split"] = "held-out"
+    if stop_on_refusal:
+        identity["stop_on_refusal"] = True
     stopped: str | None = None
     try:
         prepare_run(run_dir, identity, session)
@@ -346,7 +406,12 @@ def main() -> None:
         with PostgresAuditLog(config.audit.dsn()) as audit, connect(gold_dsn) as gold_conn:
             answers: AnswerFn
             if args.chain:
-                router = Router(config, create_provider)
+                router = Router(
+                    config,
+                    (lambda m: StopOnRefusal(create_provider(m)))
+                    if stop_on_refusal
+                    else create_provider,
+                )
                 answers = chain_answers(config, router, audit, layers, config.agent)
             elif args.harness == "baseline":
                 answers = baseline_answers(config, provider, audit)

@@ -1,0 +1,193 @@
+{
+  "name": "agent",
+  "parts": [
+    {
+      "run": "runs/m5/models/gemini-3.8-flash-or-s2",
+      "split": "tuning, stage 2",
+      "questions": 150,
+      "source_sha256": "31ba0b9338dbad9411e8b11177cc179478e08049b67e1a9b8bb6014bd5f9ba81",
+      "prompt_template_sha256": "02865f1a6f8ad7473d2b425bf821da9e216bab13011b14dca0c2d0036a3576dd",
+      "config_hash": "20139ea3a108d15f65c0d9aa111c5564b9740a1f5ebf4ad0a81c425999b93ec2",
+      "sessions": [
+        "2026-12-14T13:52:15+00:00"
+      ]
+    },
+    {
+      "run": "runs/m7/agent-held-out",
+      "split": "held-out",
+      "questions": 350,
+      "source_sha256": "30679c48c31a8d77e923f13ee812eec2259b0a25e7dfb43f71c9c82ce09ee94a",
+      "prompt_template_sha256": "02865f1a6f8ad7473d2b425bf821da9e216bab13011b14dca0c2d0036a3576dd",
+      "config_hash": "20139ea3a108d15f65c0d9aa111c5564b9740a1f5ebf4ad0a81c425999b93ec2",
+      "sessions": [
+        "2026-12-15T15:38:52+00:00"
+      ]
+    }
+  ],
+  "summary": {
+    "questions": 500,
+    "finished": 500,
+    "complete": true,
+    "missing": [],
+    "correct": 356,
+    "execution_accuracy": 0.712,
+    "by_difficulty": {
+      "challenging": {
+        "questions": 460,
+        "correct": 323
+      },
+      "moderate": {
+        "questions": 32,
+        "correct": 27
+      },
+      "simple": {
+        "questions": 8,
+        "correct": 6
+      }
+    },
+    "by_db_id": {
+      "california_schools": {
+        "questions": 49,
+        "correct": 27
+      },
+      "card_games": {
+        "questions": 69,
+        "correct": 46
+      },
+      "codebase_community": {
+        "questions": 31,
+        "correct": 24
+      },
+      "debit_card_specializing": {
+        "questions": 14,
+        "correct": 8
+      },
+      "european_football_2": {
+        "questions": 31,
+        "correct": 27
+      },
+      "financial": {
+        "questions": 46,
+        "correct": 29
+      },
+      "formula_1": {
+        "questions": 55,
+        "correct": 45
+      },
+      "student_club": {
+        "questions": 37,
+        "correct": 23
+      },
+      "superhero": {
+        "questions": 50,
+        "correct": 42
+      },
+      "thrombosis_prediction": {
+        "questions": 86,
+        "correct": 57
+      },
+      "toxicology": {
+        "questions": 32,
+        "correct": 28
+      }
+    },
+    "outcomes": {
+      "correct": 356,
+      "wrong_rows": 116,
+      "rejected": 27,
+      "wrong_columns": 1
+    },
+    "rejection_reasons": {
+      "function_not_allowed": 24,
+      "unsupported": 2,
+      "parse_error": 1
+    },
+    "gold_failed": [],
+    "model_output_truncated": [
+      146,
+      151,
+      162,
+      205,
+      304,
+      494
+    ],
+    "failure_categories": {
+      "correct": 356,
+      "wrong_rows": 105,
+      "rejected:function_not_allowed": 24,
+      "wrong_tables": 11,
+      "rejected:unsupported": 2,
+      "rejected:parse_error": 1,
+      "wrong_columns": 1
+    },
+    "wrong_rows_shape": {
+      "questions": 116,
+      "same_row_count_as_gold": 90,
+      "zero_rows": 4
+    },
+    "attempts_used": {
+      "1": 365,
+      "2": 97,
+      "3": 38
+    },
+    "correct_after_repair": 86,
+    "stop_reasons": {
+      "attempt_limit": 27
+    },
+    "linking": {
+      "questions": 500,
+      "fallbacks": {},
+      "gold_tables_covered": 488,
+      "gold_tables_unknown": 0,
+      "widened": 0
+    },
+    "context_dropped": {},
+    "model_calls": {
+      "count": 500,
+      "total": 1173,
+      "min": 2,
+      "median": 2.0,
+      "p90": 3,
+      "max": 4
+    },
+    "input_tokens": {
+      "count": 500,
+      "total": 1893242,
+      "min": 498,
+      "median": 2556.0,
+      "p90": 8211,
+      "max": 18692
+    },
+    "output_tokens": {
+      "count": 500,
+      "total": 516978,
+      "min": 72,
+      "median": 595.5,
+      "p90": 2414,
+      "max": 12453
+    },
+    "model_ms": {
+      "count": 500,
+      "total": 6613325,
+      "min": 3479,
+      "median": 7774.0,
+      "p90": 24843,
+      "max": 106008
+    },
+    "answered_by": {
+      "gemini-3.8-flash-or": 500
+    },
+    "route": {
+      "gemini-3.8-flash-or retried unavailable": 1
+    },
+    "escalated_questions": 0,
+    "chars_per_token": {
+      "count": 1173,
+      "total": 4024.77,
+      "min": 2.38,
+      "median": 3.49,
+      "p90": 3.99,
+      "max": 4.43
+    }
+  }
+}

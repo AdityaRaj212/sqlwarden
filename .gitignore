@@ -33,7 +33,21 @@ htmlcov/
 
 # Benchmark datasets and local run output (large, downloaded separately)
 /data/bird/
-/runs/
+/runs/*
+# Kept: M7's final runs, and the three tuning runs its full-set figures reuse. The
+# published numbers link to them.
+!/runs/m7/
+/runs/m7/driver.*
+/runs/m7/**/*.log
+!/runs/m4b/
+/runs/m4b/*
+!/runs/m4b/chain-deepseek-gemini-tuning/
+!/runs/m5/
+/runs/m5/*
+!/runs/m5/models/
+/runs/m5/models/*
+!/runs/m5/models/gemini-3.8-flash-or-s2/
+!/runs/m5/models/gemini-3.8-flash-or-s2-baseline/
 # Semantic files of the example configuration: drawn from BIRD's data, so not committed
 /semantic/
 

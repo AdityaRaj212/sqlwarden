@@ -1,0 +1,163 @@
+{
+  "questions": 350,
+  "finished": 350,
+  "complete": true,
+  "missing": [],
+  "correct": 247,
+  "execution_accuracy": 0.7057,
+  "by_difficulty": {
+    "challenging": {
+      "questions": 322,
+      "correct": 224
+    },
+    "moderate": {
+      "questions": 21,
+      "correct": 18
+    },
+    "simple": {
+      "questions": 7,
+      "correct": 5
+    }
+  },
+  "by_db_id": {
+    "california_schools": {
+      "questions": 34,
+      "correct": 18
+    },
+    "card_games": {
+      "questions": 48,
+      "correct": 32
+    },
+    "codebase_community": {
+      "questions": 21,
+      "correct": 16
+    },
+    "debit_card_specializing": {
+      "questions": 10,
+      "correct": 6
+    },
+    "european_football_2": {
+      "questions": 22,
+      "correct": 19
+    },
+    "financial": {
+      "questions": 33,
+      "correct": 20
+    },
+    "formula_1": {
+      "questions": 39,
+      "correct": 33
+    },
+    "student_club": {
+      "questions": 26,
+      "correct": 16
+    },
+    "superhero": {
+      "questions": 35,
+      "correct": 29
+    },
+    "thrombosis_prediction": {
+      "questions": 60,
+      "correct": 39
+    },
+    "toxicology": {
+      "questions": 22,
+      "correct": 19
+    }
+  },
+  "outcomes": {
+    "correct": 247,
+    "wrong_rows": 79,
+    "rejected": 23,
+    "wrong_columns": 1
+  },
+  "rejection_reasons": {
+    "function_not_allowed": 20,
+    "unsupported": 2,
+    "parse_error": 1
+  },
+  "gold_failed": [],
+  "model_output_truncated": [
+    146,
+    205,
+    304
+  ],
+  "failure_categories": {
+    "correct": 247,
+    "wrong_rows": 72,
+    "rejected:function_not_allowed": 20,
+    "wrong_tables": 7,
+    "rejected:unsupported": 2,
+    "rejected:parse_error": 1,
+    "wrong_columns": 1
+  },
+  "wrong_rows_shape": {
+    "questions": 79,
+    "same_row_count_as_gold": 61,
+    "zero_rows": 2
+  },
+  "attempts_used": {
+    "1": 260,
+    "2": 61,
+    "3": 29
+  },
+  "correct_after_repair": 57,
+  "stop_reasons": {
+    "attempt_limit": 23
+  },
+  "linking": {
+    "questions": 350,
+    "fallbacks": {},
+    "gold_tables_covered": 341,
+    "gold_tables_unknown": 0,
+    "widened": 0
+  },
+  "context_dropped": {},
+  "model_calls": {
+    "count": 350,
+    "total": 819,
+    "min": 2,
+    "median": 2.0,
+    "p90": 3,
+    "max": 4
+  },
+  "input_tokens": {
+    "count": 350,
+    "total": 1328401,
+    "min": 566,
+    "median": 2703.5,
+    "p90": 8366,
+    "max": 18692
+  },
+  "output_tokens": {
+    "count": 350,
+    "total": 374621,
+    "min": 94,
+    "median": 607.5,
+    "p90": 2546,
+    "max": 12453
+  },
+  "model_ms": {
+    "count": 350,
+    "total": 5207291,
+    "min": 3577,
+    "median": 8293.0,
+    "p90": 29153,
+    "max": 106008
+  },
+  "answered_by": {
+    "gemini-3.8-flash-or": 350
+  },
+  "route": {
+    "gemini-3.8-flash-or retried unavailable": 1
+  },
+  "escalated_questions": 0,
+  "chars_per_token": {
+    "count": 819,
+    "total": 2809.36,
+    "min": 2.38,
+    "median": 3.47,
+    "p90": 3.99,
+    "max": 4.43
+  }
+}

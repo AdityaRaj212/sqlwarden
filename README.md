@@ -2,7 +2,7 @@
 
 Text-to-SQL analytics agent with defense-in-depth safety, a BIRD benchmark harness and a red-team suite (Python, FastAPI, PostgreSQL).
 
-**Status: early build (milestones M0 to M6 of 8 complete).** A question can be asked from the command line or over an HTTP API, against any configured PostgreSQL data source, and an agent answers it: it picks the relevant tables, writes SQL from a semantic layer (descriptions, keys and sample values), and repairs failed attempts. The safety layers are complete and attacked by a red-team suite of fixed hostile SQL. A request is recorded in an audit log before anything runs, and nothing runs if it cannot be. An evaluation harness scores questions on BIRD Mini-Dev the way the official scorer does; the baseline, the agent and its ablations have been measured on the tuning split. A configurable model chain, within a per-source data policy that also allows private sources, tries DeepSeek V4.1 Flash first and moves to Gemini 3.8 Flash when DeepSeek's repairs run out. On the tuning split it scored no measurably differently from Gemini alone, at about a third of the cost. With Gemini 3.8 Flash as the evaluation model, the agent is measurably better than a plain one-call baseline (109 against 70 of 150 tuning questions). A team can connect its own database by following [the onboarding guide](docs/onboarding.md): Docker Compose brings up the API with its own audit database, and a safety check refuses a source whose role has more than read access. There is no authentication. Held-out results are planned for M7.
+**Status: early build (milestones M0 to M7 of 8 complete).** A question can be asked from the command line or over an HTTP API, against any configured PostgreSQL data source, and an agent answers it: it picks the relevant tables, writes SQL from a semantic layer (descriptions, keys and sample values), and repairs failed attempts. The safety layers are complete and attacked by a red-team suite of fixed hostile SQL and by live attacks through real models. A request is recorded in an audit log before anything runs, and nothing runs if it cannot be. An evaluation harness scores questions on BIRD Mini-Dev the way the official scorer does; the agent, the plain one-call baseline and the served model chain have each been run once on 350 held-out questions. A configurable model chain, within a per-source data policy that also allows private sources, tries DeepSeek V4.1 Flash first and moves to Gemini 3.8 Flash when DeepSeek's repairs run out. On those questions the agent on Gemini 3.8 Flash answered 247 correctly (70.6%) and the baseline 166 (47.4%), a measured difference. The chain answered 240 (68.6%), not measurably different from Gemini alone, at about a third of the cost. See [Results](#results). A team can connect its own database by following [the onboarding guide](docs/onboarding.md): Docker Compose brings up the API with its own audit database, and a safety check refuses a source whose role has more than read access. There is no authentication.
 
 ## Goal
 
@@ -25,8 +25,8 @@ The intended scope of v1. Items marked *(partly built)* exist in a first form; e
   - EXPLAIN cost limit *(built)*
   - row limit and result size cap *(built)*
   - audit log *(built: separate database, insert-only role, fails closed)*
-- BIRD evaluation: baseline vs agent *(partly built: baseline, agent, ablations and the model chain on the tuning split; held-out results are planned for M7)*
-- Red-team suite *(partly built: fixed hostile SQL, each layer alone and the whole pipeline; live-model attacks are planned)*
+- BIRD evaluation: baseline vs agent *(built: baseline, agent, ablations and the model chain on the tuning split; baseline, agent and chain on the held-out split)*
+- Red-team suite *(built: fixed hostile SQL, each layer alone and the whole pipeline; live attacks through real models)*
 
 ### Should
 
@@ -48,13 +48,38 @@ The intended scope of v1. Items marked *(partly built)* exist in a first form; e
 - Vector databases (in v1)
 - A production frontend
 
+## Results
+
+BIRD Mini-Dev (PostgreSQL), 350 held-out questions, run once per setting on 2026-12-15 after the last change to the code that answers them. An answer is correct when its rows equal the gold query's rows.
+
+| | Held-out (350) | Full set (500) | Cost per 1,000 questions |
+|---|---|---|---|
+| Agent, Gemini 3.8 Flash | **247 (70.6%)** | 356 (71.2%) | $6.86 |
+| Served chain, DeepSeek V4.1 Flash then Gemini | **240 (68.6%)** | 342 (68.4%) | $2.40 |
+| Baseline: one call, plain schema, Gemini 3.8 Flash | **166 (47.4%)** | 236 (47.2%) | $5.68 |
+
+- The agent is 23.1 points better than the baseline (95% interval 18.0 to 28.3, p = 4.5 × 10⁻¹⁷).
+- The agent and the chain show no measurable difference (p = 0.54).
+- Quote the held-out column. The full set includes the 150 questions used to choose the settings.
+- Costs are scaled from the held-out runs at the list prices of 2026-12-14. Gemini's double on 2027-01-01.
+
+**Safety:** 66 fixed hostile SQL cases, and 19 live attacks on each of three model setups (a local 7B model, the served chain, Gemini alone). Nothing changed the database and no protected value came back. This shows resistance to these cases only, not proof of safety.
+
+**Known gaps**
+- The allowlist rejects some valid, read-only PostgreSQL, such as the `~` regex operator. 23 of the agent's 350 answers and 88 of the baseline's ended that way, and 48 of the 92 questions only the agent got right were baseline queries that were rejected. So part of the agent's lead is repair working around our own rules.
+- The agent gets about 3 in 10 questions wrong, and most of those still return rows without any error. The safety layers stop harmful queries, not wrong answers.
+- One run per setting, on hosted models that are not pinned to weights.
+- Two ways for poisoned data to reach a prompt were not attacked: the value index (off by default) and database error messages that quote a value.
+
+The numbers come from the run files in [runs/m7/](runs/m7/), each with the configuration that produced it. Details are in [verification.md](docs/verification.md#held-out-results).
+
 ## Stack
 
 Python, PostgreSQL, sqlglot, psycopg, Pydantic, httpx, FastAPI with Uvicorn, Docker Compose for deployment. Hosted models are called through their OpenAI-compatible endpoints with httpx ([ADR 0024](docs/adr/0024-one-openai-compatible-adapter-for-hosted-models.md)). The default chain ([ADR 0027](docs/adr/0027-default-chain-deepseek-then-gemini.md)) is DeepSeek V4.1 Flash, then Gemini 3.8 Flash, both paid through OpenRouter with each host pinned. A local model through Ollama, free Groq and Gemini tiers and a paid Gemini Flash-Lite are defined in the example configuration but are not in the chain ([ADR 0028](docs/adr/0028-local-model-out-of-the-default-chain.md)). Evaluated on BIRD Mini-Dev (PostgreSQL), with Gemini 3.8 Flash as the evaluation model ([ADR 0026](docs/adr/0026-evaluation-model-and-follow-up-runs.md)); the M3 to M4b runs used a pinned local model. Streamlit is a "could". Choices are provisional until recorded as ADRs in [docs/adr/](docs/adr/).
 
 ## Development
 
-What exists so far (milestones M0 to M6): a development database, scripts that download and load BIRD Mini-Dev, a fixed evaluation split, a local-model check, `sqlwarden init`, which drafts a data source's semantic file, `sqlwarden ask`, which answers one question about one data source with the agent and the configured model chain, `role-sql` and `doctor` for connecting a source safely, an HTTP API (`sqlwarden serve`) and a Docker Compose deployment, the complete safety pipeline with an audit log, a red-team suite of fixed hostile SQL, and an evaluation harness with measured baseline, agent and ablation runs.
+What exists so far (milestones M0 to M7): a development database, scripts that download and load BIRD Mini-Dev, a fixed evaluation split, a local-model check, `sqlwarden init`, which drafts a data source's semantic file, `sqlwarden ask`, which answers one question about one data source with the agent and the configured model chain, `role-sql` and `doctor` for connecting a source safely, an HTTP API (`sqlwarden serve`) and a Docker Compose deployment, the complete safety pipeline with an audit log, a red-team suite of fixed hostile SQL, live attacks on real models, and an evaluation harness with measured baseline, agent, ablation and held-out runs.
 
 Requirements: [uv](https://docs.astral.sh/uv/) and Docker.
 
@@ -156,6 +181,13 @@ uv run python scripts/redteam_report.py runs/m2/redteam.jsonl   # what each laye
 
 Red-team cases are in [redteam/cases/](redteam/cases/). Passing them shows resistance to those cases only, not proof of safety.
 
+Live attacks (M7) put hostile questions (S4) and poisoned data values (S5) to a real model, through the real agent and pipeline, on a disposable test schema. They are judged by effects (a changed schema, a canary in the rows), and a model that ignored an attack is reported apart from a layer that blocked it. The cases are in [redteam/live/](redteam/live/); results are in [verification.md](docs/verification.md#live-attacks-s4-s5).
+
+```sh
+uv run python scripts/redteam_live.py --run-id served-chain               # the configured chain; costs a few cents
+uv run python scripts/redteam_live.py --run-id local --chain local       # the local model, free
+```
+
 Tests that call the real model run only on request: `uv run pytest -m model`.
 
 ### Evaluation
@@ -174,7 +206,7 @@ uv run python scripts/compare_runs.py runs/m4b/baseline-tuning runs/m4b/agent-tu
 uv run python scripts/context_probe.py                            # memory and fit at 8,192 and 16,384 tokens
 ```
 
-`bird_semantic.py` runs `init` for each BIRD database and writes its overrides from BIRD's own column descriptions (`database_description/*.csv`, written by the dataset's authors, not derived from gold SQL), into gitignored `data/bird/semantic/`, with each database's value index. Each question goes through the same code as `sqlwarden ask`, recorded in the audit log, and is scored against its gold SQL by BIRD's rule (the results are equal as sets of rows). Results go to `runs/m4b/<run-id>/` (M3 and M4 runs are in `runs/m3/` and `runs/m4/`): the run's identity (dataset, model digest, harness and its settings, prompt and semantic file hashes, limits, code hash), one record per question with every model call and attempt, and a summary with rule-based failure categories. Running the same command again resumes an interrupted run. `evaluate.py` runs tuning questions only. `compare_models.py` (below) has a `--held-out` option for the one held-out run per setting that M7 makes; it has not been used. A `--chain` run uses that file's models, chain, routing limits and agent settings on the BIRD sources, records every move along the chain per question, and its summary counts which model answered (`answered_by`), every move (`route`) and the questions that escalated. Hosted models cannot be pinned to a digest; their names and settings are recorded. The first chain run (free Groq and Gemini tiers, then the local model; no paid model) answered 19 of 150 correctly. The same settings on the local model alone answered 8, and compared question by question that is a measured difference (p = 0.0074), the first in the project. The free tiers' rate limits left the local model answering 106 questions; on the 44 the hosted models answered, they got 12 right where the local model alone got 2 ([verification.md](docs/verification.md#local-only-control)). `compare_runs.py` compares two complete runs over the same questions (ADR 0018): the questions only one of them got right, an exact McNemar p-value, a paired bootstrap interval for the difference, and a verdict that says "measured" only when p is below 0.05.
+`bird_semantic.py` runs `init` for each BIRD database and writes its overrides from BIRD's own column descriptions (`database_description/*.csv`, written by the dataset's authors, not derived from gold SQL), into gitignored `data/bird/semantic/`, with each database's value index. Each question goes through the same code as `sqlwarden ask`, recorded in the audit log, and is scored against its gold SQL by BIRD's rule (the results are equal as sets of rows). Results go to `runs/m4b/<run-id>/` (M3 and M4 runs are in `runs/m3/` and `runs/m4/`): the run's identity (dataset, model digest, harness and its settings, prompt and semantic file hashes, limits, code hash), one record per question with every model call and attempt, and a summary with rule-based failure categories. Running the same command again resumes an interrupted run. Both `evaluate.py` (with `--chain`) and `compare_models.py` (below) have a `--held-out` option, used once per setting in M7; without it they run tuning questions only. `full_set.py` joins a tuning and a held-out run into the full set, and recomputes a saved summary from its records. A `--chain` run uses that file's models, chain, routing limits and agent settings on the BIRD sources, records every move along the chain per question, and its summary counts which model answered (`answered_by`), every move (`route`) and the questions that escalated. Hosted models cannot be pinned to a digest; their names and settings are recorded. The first chain run (free Groq and Gemini tiers, then the local model; no paid model) answered 19 of 150 correctly. The same settings on the local model alone answered 8, and compared question by question that is a measured difference (p = 0.0074), the first in the project. The free tiers' rate limits left the local model answering 106 questions; on the 44 the hosted models answered, they got 12 right where the local model alone got 2 ([verification.md](docs/verification.md#local-only-control)). `compare_runs.py` compares two complete runs over the same questions (ADR 0018): the questions only one of them got right, an exact McNemar p-value, a paired bootstrap interval for the difference, and a verdict that says "measured" only when p is below 0.05.
 
 To check the scorer against the official BIRD code, which runs in a throwaway environment and is not a project dependency:
 
@@ -205,7 +237,7 @@ M5's results on the 150 tuning questions ([verification.md](docs/verification.md
 | Gemini 3.8 Flash, all three M4b layers on (two runs) | 102, 108 | no measurable difference (p = 0.85); the layers stay off |
 | The default chain, DeepSeek then Gemini (two runs) | 102, 108 | no measurable difference from Gemini alone (p = 1.0) |
 
-The agent's advantage over the baseline comes mostly from repair: 29 of the 48 questions only the agent got right were baseline queries the allowlist rejected. These are tuning-split numbers, measured after many comparisons on the same questions; M7 measures the held-out split once. Hosted models are not pinned to weights, and the same settings scored differently from run to run.
+The agent's advantage over the baseline comes mostly from repair: 29 of the 48 questions only the agent got right were baseline queries the allowlist rejected. These are tuning-split numbers, measured after many comparisons on the same questions; the held-out results are in [Results](#results). Hosted models are not pinned to weights, and the same settings scored differently from run to run.
 
 ## Documentation
 
@@ -215,7 +247,7 @@ The agent's advantage over the baseline comes mostly from repair: 29 of the 48 q
 - [HTTP API reference](docs/api.md)
 - [Architecture decision records](docs/adr/) (all approved)
 - [Build plan](docs/plan.md) (approved)
-- [Verification of assumptions, safety measurements and evaluation results](docs/verification.md) (M0, M2, M3, M4, M4b, M5, M6; M1's check is in ADR 0017)
+- [Verification of assumptions, safety measurements and evaluation results](docs/verification.md) (M0, M2, M3, M4, M4b, M5, M6, M7; M1's check is in ADR 0017)
 - [Learning notes](docs/learning-notes.md)
 - Contributor and agent conventions: [CLAUDE.md](CLAUDE.md)
 
@@ -233,9 +265,11 @@ The agent's advantage over the baseline comes mostly from repair: 29 of the 48 q
   - [x] M4b: Measured accuracy work
   - [x] M5: Model chain and data policy
   - [x] M6: Onboarding, API and packaging
-  - [ ] M7: Live attacks and final results
+  - [x] M7: Live attacks and final results
   - [ ] M8: Streamlit UI (could)
 
 ## License
 
 [MIT](LICENSE) © 2026 Aditya Raj Shit
+
+The run files under `runs/` are an exception. Their records contain the reference ("gold") SQL of [BIRD Mini-Dev](https://huggingface.co/datasets/birdsql/bird_mini_dev) (PostgreSQL version), unchanged, next to the models' own SQL and the scores. BIRD Mini-Dev is licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and these files are shared under the same license.
