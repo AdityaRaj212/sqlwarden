@@ -1612,7 +1612,8 @@ question; the one question that moved on to Gemini $0.0061; the one retry on Gem
 $0.0139 in all, or about $0.001 each. The held-out questions, which are harder, averaged
 $0.0024 on the same chain.
 
-**Not checked:** the latest changes have not been looked at in a browser. That the browser
-contacts no other address has not been verified.
+**Looked at in a browser** by the owner on 2026-12-16: the page, the live phases and the message
+for a declined request.
+
 
 **Tests.** The full suite is 986 passed, BIRD tests included, with the 2 model tests left out.

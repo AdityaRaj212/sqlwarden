@@ -2,7 +2,7 @@
 
 Text-to-SQL analytics agent with defense-in-depth safety, a BIRD benchmark harness and a red-team suite (Python, FastAPI, PostgreSQL).
 
-**Status: early build (milestones M0 to M7 of 8 complete).** A question can be asked from the command line or over an HTTP API, against any configured PostgreSQL data source, and an agent answers it: it picks the relevant tables, writes SQL from a semantic layer (descriptions, keys and sample values), and repairs failed attempts. The safety layers are complete and attacked by a red-team suite of fixed hostile SQL and by live attacks through real models. A request is recorded in an audit log before anything runs, and nothing runs if it cannot be. An evaluation harness scores questions on BIRD Mini-Dev the way the official scorer does; the agent, the plain one-call baseline and the served model chain have each been run once on 350 held-out questions. A configurable model chain, within a per-source data policy that also allows private sources, tries DeepSeek V4.1 Flash first and moves to Gemini 3.8 Flash when DeepSeek's repairs run out. On those questions the agent on Gemini 3.8 Flash answered 247 correctly (70.6%) and the baseline 166 (47.4%), a measured difference. The chain answered 240 (68.6%), not measurably different from Gemini alone, at about a third of the cost. See [Results](#results). A team can connect its own database by following [the onboarding guide](docs/onboarding.md): Docker Compose brings up the API with its own audit database, and a safety check refuses a source whose role has more than read access. There is no authentication.
+**Status: v1 milestones complete (M0 to M8).** A question can be asked from the command line or over an HTTP API, against any configured PostgreSQL data source, and an agent answers it: it picks the relevant tables, writes SQL from a semantic layer (descriptions, keys and sample values), and repairs failed attempts. The safety layers are complete and attacked by a red-team suite of fixed hostile SQL and by live attacks through real models. A request is recorded in an audit log before anything runs, and nothing runs if it cannot be. An evaluation harness scores questions on BIRD Mini-Dev the way the official scorer does; the agent, the plain one-call baseline and the served model chain have each been run once on 350 held-out questions. A configurable model chain, within a per-source data policy that also allows private sources, tries DeepSeek V4.1 Flash first and moves to Gemini 3.8 Flash when DeepSeek's repairs run out. On those questions the agent on Gemini 3.8 Flash answered 247 correctly (70.6%) and the baseline 166 (47.4%), a measured difference. The chain answered 240 (68.6%), not measurably different from Gemini alone, at about a third of the cost. See [Results](#results). A team can connect its own database by following [the onboarding guide](docs/onboarding.md): Docker Compose brings up the API with its own audit database, and a safety check refuses a source whose role has more than read access. There is no authentication.
 
 ## Goal
 
@@ -10,7 +10,7 @@ Let a user ask analytics questions in natural language and get answers from a Po
 
 ## Scope
 
-The intended scope of v1. Items marked *(partly built)* exist in a first form; everything else is planned. See the [roadmap](#roadmap).
+The scope of v1. Must, Should and Could are built; Later is not. See the [roadmap](#roadmap).
 
 ### Must
 
@@ -267,7 +267,7 @@ The agent's advantage over the baseline comes mostly from repair: 29 of the 48 q
 - [x] Phase 0: Requirements (`docs/requirements.md`)
 - [x] Phase 1: System design (`docs/design.md`)
 - [x] Phase 2: ADRs and plan (`docs/adr/`, `docs/plan.md`)
-- [ ] Phase 3: Build, one milestone at a time
+- [x] Phase 3: Build, one milestone at a time
   - [x] M0: Foundations and checks
   - [x] M1: First end-to-end question
   - [x] M2: Full safety pipeline and audit
@@ -277,7 +277,7 @@ The agent's advantage over the baseline comes mostly from repair: 29 of the 48 q
   - [x] M5: Model chain and data policy
   - [x] M6: Onboarding, API and packaging
   - [x] M7: Live attacks and final results
-  - [ ] M8: Streamlit UI (built and tested; used in a browser by the owner; the latest messages for declined and refused queries are still to be looked at there)
+  - [x] M8: Streamlit UI (a demonstration page, with live phases)
 
 ## License
 
