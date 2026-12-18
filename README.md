@@ -142,7 +142,7 @@ Python, FastAPI, PostgreSQL, [sqlglot](https://github.com/tobymao/sqlglot) (read
 
 ## Status
 
-Version 1 is complete. Planned next, and not built yet: retrieval (RAG), more agents and an MCP server.
+Version 1 is complete. [Version 2](docs/requirements-v2.md) is planned, and not built yet: search over business definitions (RAG), a reviewer agent and an MCP server.
 
 ## License
 

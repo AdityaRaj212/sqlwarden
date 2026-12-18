@@ -1,6 +1,6 @@
 # 0005. Hand-written agent loop, repair policy and v2 boundaries
 
-- Status: Approved
+- Status: Approved. One point superseded by [0034](0034-langgraph-waits-for-the-clarifier.md): the loop no longer moves to LangGraph before version 2's features
 - Date: 2026-12-04
 
 ## Context

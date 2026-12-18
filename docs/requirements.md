@@ -1,6 +1,6 @@
 # Requirements
 
-Status: **approved, Phase 0, including revision 2**. Nothing described here is implemented.
+Status: **approved, Phase 0, including revision 2**. Built in version 1; the [README](../README.md) says what exists and the known gaps. Version 2 is drafted in [requirements-v2.md](requirements-v2.md).
 
 | Revision | Date | Change |
 |----------|------|--------|

@@ -1,6 +1,6 @@
 # 0026. Gemini 3.8 Flash as the evaluation model, and how follow-up runs are judged
 
-- Status: Accepted (2026-12-15)
+- Status: Accepted (2026-12-15). Superseded by [0035](0035-bedrock-models-and-version-2-measurements.md) for the evaluation model in version 2; its rule for judging runs stays
 - Date: 2026-12-14
 
 ## Context
