@@ -1,6 +1,6 @@
 # 0033. A reviewer checks each answer, with at most one extra round
 
-- Status: Accepted (2026-12-18)
+- Status: Accepted (2026-12-18). Superseded by [0037](0037-kimi-k2-5-joins-the-candidates.md) for which models are tried as reviewer
 - Date: 2026-12-17
 
 ## Context

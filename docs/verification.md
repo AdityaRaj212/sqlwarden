@@ -1617,3 +1617,169 @@ for a declined request.
 
 
 **Tests.** The full suite is 986 passed, BIRD tests included, with the 2 model tests left out.
+
+## M9: MCP server and Bedrock models
+
+### MCP check
+
+On 2026-12-20 the owner registered `sqlwarden mcp` with Claude Code on their own machine, with
+the `superhero` source opened (`mcp: true`). In a new session the assistant listed the database
+through `list_databases` and answered a question through `ask_database`, which is M9's
+acceptance criterion. The automated tests cover the rest: the same error for a closed, refused
+and unknown source (S22), extra arguments with no effect (S23), the 100-row cap, and only
+protocol messages on standard output (`tests/test_mcp_server.py`).
+
+### Bedrock check
+
+Run on 2026-12-18 in `us-east-1` with a Bedrock long-term API key, one small call per model
+through the existing adapter ([ADR 0024](adr/0024-one-openai-compatible-adapter-for-hosted-models.md)),
+unchanged. The prompt asked for `SELECT 1;`, and every model returned exactly that.
+
+| Check | Result |
+|---|---|
+| Base URL | `https://bedrock-mantle.us-east-1.api.aws/v1` answers. The `/openai/v1` path that some AWS pages give returns 404 |
+| Models listed there | 64, including `deepseek.v3.2`, `qwen.qwen3-next-80b-a3b-instruct` and `moonshotai.kimi-k2.5`. No embedding model |
+| `deepseek.v3.2` | Answers |
+| `qwen.qwen3-next-80b-a3b-instruct` | Answers |
+| `moonshotai.kimi-k2.5` | Answers |
+| `temperature: 0`, `seed: 0`, `reasoning_effort: low` | Each accepted by all three without an error. Accepted is not shown to be honoured |
+| Titan Text Embeddings V2 on `bedrock-runtime` | **Refused (HTTP 403).** A service control policy on the owner's AWS account denies `bedrock:CallWithBearerToken`, the permission an API key needs there |
+| Gemini embeddings, OpenAI-compatible `/embeddings` | `gemini-embedding-001` and `gemini-embedding-2` answer with the existing free key: 3,072 numbers per text, several texts per call |
+
+The Titan result breaks an assumption of [ADR 0032](adr/0032-business-knowledge-by-search-over-files.md).
+[ADR 0036](adr/0036-embeddings-through-an-openai-compatible-endpoint.md) replaces it with Gemini.
+On the owner's request, [ADR 0037](adr/0037-kimi-k2-5-joins-the-candidates.md) adds Kimi K2.5 as a
+third candidate.
+
+### Model trial
+
+Each candidate alone, with version 1's agent settings, on the 40 stage 1 tuning questions of
+[ADR 0025](adr/0025-model-comparison-experiment.md), run on 2026-12-18
+(`scripts/compare_models.py --spec scripts/model_comparison_m9.yaml`; run files in
+`runs/m9/models/`, not committed). Costs are estimates at the list prices in the spec file.
+
+| Model | Correct of 40 | Output tokens per question | Latency, mean | Estimated cost per 150 questions |
+|---|---|---|---|---|
+| Kimi K2.5 | 17 | 254 | 4.0 s | $0.43 |
+| DeepSeek V3.2 | 14 | 273 | 9.3 s | $0.41 |
+| Qwen3 Next 80B | 8 | 184 | 4.0 s | $0.11 |
+
+On the same 40 questions in M5, Gemini 3.8 Flash answered 31, DeepSeek V4.1 Flash 24 and
+GPT-OSS 120B 11 (`runs/m5/models/report-s1.md`).
+
+- **The best candidate is below ADR 0037's floor of 20 of 40**, so the work stops there and
+  the owner decides.
+- Kimi K2.5 against DeepSeek V3.2 is not a measurable difference (6 questions only Kimi got
+  right, 3 only DeepSeek; p = 0.51). Kimi K2.5 against Qwen3 Next 80B is (9 to 0; p = 0.004).
+- **Likely cause:** the candidates wrote about 250 output tokens per question, where DeepSeek
+  V4.1 Flash wrote 2,668 on the same questions. They probably answered without reasoning,
+  although `reasoning_effort: low` was accepted. Tested next.
+
+**Reasoning switched on** (2026-12-19). One prompt that needs some thought was sent to each
+model with each common way of asking for reasoning. On Bedrock, `reasoning_effort: high`
+turned it on for DeepSeek V3.2 and Kimi K2.5: about 2,000 output tokens, with the reasoning in
+a separate `reasoning` field, which the adapter ignores. `low`, `medium`, a `thinking` field and
+`chat_template_kwargs` gave about 90, so no reasoning. Qwen3 Next 80B on Bedrock is the
+instruct version, which has no reasoning mode.
+
+Both were run again on the same 40 questions with `reasoning_effort: high`. Reasoning needs
+output room, so `max_output_tokens` became 8,192 and `context_tokens` 22,528, which keeps the
+prompt budget of every other candidate (35,840 characters).
+
+| Model | Correct of 40 | Output tokens per question | Latency, mean | Latency, p95 | Estimated cost per 150 questions |
+|---|---|---|---|---|---|
+| Kimi K2.5, reasoning | **24** | 6,282 | 67.1 s | 130.1 s | $3.15 |
+| DeepSeek V3.2, reasoning | 15 | 5,224 | 99.9 s | 212.8 s | $1.81 |
+
+- Kimi K2.5 with reasoning passes ADR 0037's floor of 20. Against Kimi K2.5 without reasoning
+  it is not a measurable difference (10 questions only with reasoning, 3 only without;
+  p = 0.09). Against DeepSeek V3.2 with reasoning it is (12 to 3; p = 0.035).
+- Reasoning changed DeepSeek V3.2 by one question (5 to 4; p = 1.0).
+- Kimi K2.5 with reasoning matches DeepSeek V4.1 Flash's 24 in M5, below Gemini 3.8 Flash's 31,
+  at several times the cost and latency of either.
+
+**Two stronger candidates** (2026-12-19), picked by the owner for accuracy, not price: GLM 5
+(`zai.glm-5`) with `reasoning_effort: high`, and MiniMax M2.5 (`minimax.minimax-m2.5`), which
+always reasons. Same 40 questions and the same prompt budget. Grok 4.3 was left out: it
+refuses Bedrock's Chat Completions route, which is the only one the adapter speaks, and one
+call through the Responses route timed out after 120 s.
+
+| Model | Correct of 40 | Output tokens per question | Latency, mean | Latency, p95 | Estimated cost per 150 questions |
+|---|---|---|---|---|---|
+| GLM 5, reasoning | 21 | 7,347 | 211.2 s | 561.3 s | $4.06 |
+| MiniMax M2.5, reasoning | 13 | 4,158 | 84.1 s | 243.8 s | $0.91 |
+
+- Neither beats Kimi K2.5 with reasoning. Against GLM 5 the gap is not measurable (6 questions
+  only Kimi got right, 3 only GLM 5; p = 0.51); against MiniMax M2.5 it is (11 to 0; p = 0.001).
+- GLM 5 passes the floor of 20, but 7 of its 40 questions took more than 300 s of model time,
+  which is longer than a whole request may run.
+- Gemini 3.8 Flash's 31 in M5 against Kimi K2.5 with reasoning is not a measurable difference on
+  these 40 questions (9 to 2; p = 0.065). Against GLM 5 it is (13 to 3; p = 0.021).
+- Almost every wrong answer of every candidate is SQL that ran and returned other rows, not a
+  failure. In the misses read by hand, the model guessed a stored value's spelling, case or
+  format (for example `'Simplified Chinese'` where the data holds `'Chinese Simplified'`).
+
+**Third round** (2026-12-19), four more Bedrock models picked by the owner. A one-prompt check
+found that GPT-OSS 120B always reasons (`reasoning_effort: high` roughly doubled it) and that
+the other three never do, so they ran with the no-reasoning budget. Claude Haiku 5.5, Claude
+Sonnet 5.5, Amazon Nova 2 Lite and Amazon Ergo 1.0 were asked for too, but the Bedrock API key
+cannot reach them: they are not on the endpoint the adapter uses, and the other endpoint refuses
+API-key calls under the account's organization policy.
+
+| Model | Correct of 40 | Output tokens per question | Latency, mean | Latency, p95 | Estimated cost per 150 questions |
+|---|---|---|---|---|---|
+| GPT-OSS 120B, reasoning | 18 | 3,580 | 28.3 s | 80.0 s | $0.41 |
+| Qwen3 Coder 480B | 9 | 187 | 2.4 s | 4.5 s | $0.28 |
+| Qwen3 Coder Next | 7 | 285 | 6.1 s | 19.5 s | $0.37 |
+| Devstral 2 123B | 4 | 203 | 4.3 s | 11.6 s | $0.46 |
+
+- None beats Kimi K2.5 with reasoning. Against GPT-OSS 120B the gap is measurable (6 questions
+  only Kimi got right, 0 only GPT-OSS; p = 0.031).
+- GPT-OSS 120B scored 11 in M5 on Groq, with a smaller prompt budget and `low` reasoning.
+- The three coding models write SQL that runs (90% or more) but mostly returns other rows, the
+  same pattern as the earlier candidates. Devstral 2's 4 and Qwen3 Coder Next's 7 are not
+  measurably better than the local 7B reference model.
+- Prices are from third-party listings; Devstral 2's is a London-region figure, so its cost is
+  an upper estimate.
+
+### 150-question comparison
+
+Asked for by the owner before choosing the chain (2026-12-20): the two best Bedrock candidates
+and version 1's first model, each alone, on all 150 tuning questions, run side by side on the
+same day. DeepSeek V4.1 Flash uses its M5 settings unchanged, through OpenRouter
+(`scripts/compare_models.py --spec scripts/model_comparison_m9.yaml run <model> --stage 2`;
+report in `runs/m9/models/report-s2.md`).
+
+| Model | Correct of 150 | Latency, mean | Latency, p95 | Output tokens per question | Estimated cost per 150 questions |
+|---|---|---|---|---|---|
+| DeepSeek V4.1 Flash (OpenRouter) | **90** | 14.4 s | 39.3 s | 2,830 | $0.19 |
+| Kimi K2.5, reasoning (Bedrock) | 77 | 50.1 s | 128.7 s | 6,423 | $3.21 |
+| GPT-OSS 120B, reasoning (Bedrock) | 73 | 22.5 s | 54.1 s | 3,893 | $0.44 |
+
+| Pair | Only the first right | Only the second right | p | Verdict |
+|---|---|---|---|---|
+| DeepSeek V4.1 Flash, Kimi K2.5 | 27 | 14 | 0.060 | no measurable difference |
+| DeepSeek V4.1 Flash, GPT-OSS 120B | 29 | 12 | 0.012 | measured |
+| Kimi K2.5, GPT-OSS 120B | 21 | 17 | 0.63 | no measurable difference |
+
+- No question in any of the three runs took more than 300 s.
+- DeepSeek V4.1 Flash answered 92 of the same 150 in M5 and 90 now (18 only then, 16 only now;
+  p = 0.86): its result is stable across six days.
+- The 40-question trial ranked Kimi K2.5 with reasoning first; on all 150 it is behind
+  DeepSeek V4.1 Flash, though not measurably. The 40 questions are part of the 150.
+
+### Chain chosen
+
+The owner kept version 1's chain, DeepSeek V4.1 Flash then Gemini 3.8 Flash, on 2026-12-20
+([ADR 0038](adr/0038-version-1s-chain-stays-the-default.md)). The basis was the 150-question
+comparison above, and an estimate of each chain from the single-model runs: the second model
+answers only when the first fails outright, so the questions the first model left refused or in
+error were credited to the second where its own run had them right.
+
+| Chain (estimate, not a run) | First model alone | Handed to the second | Second right on | Estimate of 150 |
+|---|---|---|---|---|
+| DeepSeek V4.1 Flash, then Gemini 3.8 Flash | 90 | 23 | 11 | about 101 |
+| GPT-OSS 120B, then DeepSeek V4.1 Flash | 73 | 22 | 5 | about 78 |
+
+Gemini's answers come from its M5 run on the same 150 questions (`runs/m5/models/gemini-3.8-flash-or-s2/`).
+The first estimate agrees with the chain's measured 68.6% on the held-out questions in M7.

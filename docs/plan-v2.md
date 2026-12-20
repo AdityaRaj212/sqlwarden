@@ -15,14 +15,16 @@ M9 gives something to use on its own: an assistant asking sqlwarden a question. 
 
 ## M9: MCP server and Bedrock models
 
+*Done 2026-12-20. The owner connected Claude Code to `sqlwarden mcp`; it listed a database and got an answer. The model trial kept version 1's models ([ADR 0038](adr/0038-version-1s-chain-stays-the-default.md)).*
+
 **Goal:** ask a question from an AI assistant, on the new models.
 
 **Tasks**
-1. Bedrock check: one small call per candidate through the existing adapter, and one to Titan Text Embeddings V2 with the same API key. Record the accepted parameters, the model names, the region and the embedding endpoint. If the adapter does not fit, stop and write an ADR.
+1. Bedrock check: one small call per candidate through the existing adapter, and one to Titan Text Embeddings V2 with the same API key. Record the accepted parameters, the model names, the region and the embedding endpoint. If the adapter does not fit, stop and write an ADR. *Done 2026-12-18: the chat models fit; Titan was refused, so ADR 0036 moves embeddings to Gemini, and ADR 0037 adds Kimi K2.5.*
 2. Move the API's request handling into `service.py`, with no change in behavior.
 3. `mcp: true` per source, `sqlwarden mcp`, and the three tools ([ADR 0031](adr/0031-mcp-server-over-standard-input-and-output.md)).
 4. Onboarding guide: connecting an assistant, and what it means for the rows.
-5. The 40-question run of each candidate. A short ADR records the new default chain ([ADR 0035](adr/0035-bedrock-models-and-version-2-measurements.md)).
+5. The 40-question run of each of the three candidates. A short ADR records the new default chain, by [ADR 0037](adr/0037-kimi-k2-5-joins-the-candidates.md)'s rule. *Done 2026-12-20: the owner widened the trial to 11 Bedrock settings and a 150-question comparison, and kept version 1's chain ([ADR 0038](adr/0038-version-1s-chain-stays-the-default.md)).*
 
 **Acceptance criteria**
 - A real MCP client on the owner's machine lists a database and gets an answer.
@@ -30,7 +32,7 @@ M9 gives something to use on its own: an assistant asking sqlwarden a question. 
 - A closed, refused and unknown database give the same error (S22).
 - Extra arguments such as SQL or a model are refused or have no effect (S23).
 - Only protocol messages reach standard output.
-- The chain is chosen by ADR 0035's rule, and its settings are in the example configuration.
+- The chain is chosen by measurement and recorded in an ADR, and its settings are in the example configuration.
 
 **Test plan:** the package's in-process client against a fake model; a test that starts the real command and reads its output; S22 to S24 as cases.
 
@@ -57,7 +59,7 @@ M9 gives something to use on its own: an assistant asking sqlwarden a question. 
 
 **Test plan:** unit tests for parsing, ranking and the size budget; a hostile entry through the whole pipeline (S18); a private source with embeddings on a model it does not allow (S21).
 
-**New dependency:** none. Embeddings come from Titan Text Embeddings V2 on Bedrock, over the HTTP client the package already uses.
+**New dependency:** none. Embeddings come from Gemini through an OpenAI-compatible call, over the HTTP client the package already uses ([ADR 0036](adr/0036-embeddings-through-an-openai-compatible-endpoint.md)).
 
 ## M11: Reviewer
 
@@ -68,7 +70,7 @@ M9 gives something to use on its own: an assistant asking sqlwarden a question. 
 2. The extra round in the agent loop, and the rule for which answer is returned.
 3. Request limits raised to 10 calls; audit event; `review` field in the API and MCP answers.
 4. README and onboarding guide: rows may now reach a model, and how to switch that off. In the same commit as the code.
-5. Both models tried as reviewer on run A's saved answers.
+5. The two reviewer candidates tried on run A's saved answers ([ADR 0038](adr/0038-version-1s-chain-stays-the-default.md)).
 6. Run D on the tuning questions, if the trial allows it.
 
 **Acceptance criteria**
@@ -115,6 +117,7 @@ M9 gives something to use on its own: an assistant asking sqlwarden a question. 
 
 Only after M12 is complete, and only if time remains. Each needs the owner's go-ahead and an ADR.
 
+- **Version 1's and version 2's setups on stronger models** (added 2026-12-18). On the 150 tuning questions only: more runs on the held-out questions would weaken them as a test.
 - **pgvector for knowledge** (added 2026-12-18). Store the vectors in PostgreSQL instead of a cache file. It needs a writable store beside the read-only source, the extension in the Docker image, and a setup step. Estimated at about a day.
 
 ## Traceability

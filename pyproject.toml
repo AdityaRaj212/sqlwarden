@@ -10,6 +10,7 @@ requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.168.1",
     "httpx>=0.29.0",
+    "openai>=3.74.1",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
@@ -17,12 +18,17 @@ dependencies = [
     "uvicorn>=0.57.0",
 ]
 
+[project.optional-dependencies]
+# The MCP server (`sqlwarden mcp`, ADR 0031). Optional, so the API's image does not carry it.
+mcp = ["mcp>=2.3,<3"]
+
 [project.scripts]
 sqlwarden = "sqlwarden.cli:main"
 
 [dependency-groups]
 dev = [
     { include-group = "ui" },  # the page has tests; `--no-dev` (the image) leaves both out
+    "mcp>=2.3,<3",  # the MCP server's tests; the same range as the `mcp` extra
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "ruff>=0.17.6",

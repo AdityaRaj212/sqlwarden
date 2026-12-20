@@ -57,6 +57,7 @@ flowchart LR
         UI["Demo web page"]
         API["HTTP API"]
         CLI["Command line"]
+        MCP["AI assistants (MCP)"]
     end
     subgraph core["sqlwarden"]
         AG["Agent"]
@@ -66,6 +67,7 @@ flowchart LR
     UI --> API
     API --> AG
     CLI --> AG
+    MCP --> AG
     SEM["Description of your tables"] --> AG
     AG --> RT
     RT --> LLM["AI models"]
@@ -76,11 +78,12 @@ flowchart LR
 ```
 
 - **Agent:** runs the steps above, from question to answer.
+- **AI assistants (MCP):** an assistant such as Claude Code, Claude Desktop or VS Code can ask questions through sqlwarden's MCP server. It gets three tools: list the databases, describe one, and ask a question. None of them takes SQL, so the same safety checks apply.
 - **Model router:** picks the model. By default it tries DeepSeek V4.1 Flash, then Gemini 3.8 Flash. A database marked private never uses a model whose provider may train on the data, unless you allow it. Both default models count as such, so a private database is refused until you [add an allowed model](docs/onboarding.md#private-data).
 - **Safety checks:** the only way the model's SQL can reach your database.
 - **Description of your tables:** names, keys, sample values and your own notes, so the model understands the data.
 
-**What the model sees:** your question, table and column names, descriptions, and a few sample values, which you can turn off. Result rows are never sent to it.
+**What the model sees:** your question, table and column names, descriptions, and a few sample values, which you can turn off. Result rows are never sent to it. If you connect an AI assistant, the rows go to the assistant and its own model, so each database stays closed to assistants until you open it.
 
 ## Results
 
@@ -124,7 +127,7 @@ curl -s http://127.0.0.1:8000/v1/ask -H 'content-type: application/json' \
   -d '{"source": "bookshop", "question": "Which author has sold the most books, counting quantity?"}'
 ```
 
-To use the web page from the video, see [the demonstration page](docs/development.md#the-demonstration-page).
+To use the web page from the video, see [the demonstration page](docs/development.md#the-demonstration-page). To ask from an AI assistant, see [connecting an AI assistant](docs/onboarding.md#connecting-an-ai-assistant-mcp).
 
 ## Built with
 
@@ -136,13 +139,14 @@ Python, FastAPI, PostgreSQL, [sqlglot](https://github.com/tobymao/sqlglot) (read
 |---|---|
 | Connect a database | [Setup guide](docs/onboarding.md) |
 | Call it from your own app | [API reference](docs/api.md) |
+| Ask from an AI assistant | [Connecting an AI assistant (MCP)](docs/onboarding.md#connecting-an-ai-assistant-mcp) |
 | Understand the design | [System design](docs/design.md) and the [decision records](docs/adr/) |
 | See how it was tested | [Verification](docs/verification.md) |
 | Run the tests or the benchmark | [Development guide](docs/development.md) |
 
 ## Status
 
-Version 1 is complete. [Version 2](docs/requirements-v2.md) is planned, and not built yet: search over business definitions (RAG), a reviewer agent and an MCP server.
+Version 1 is complete. [Version 2](docs/requirements-v2.md) is in progress. The MCP server is built. Search over business definitions (RAG) and a reviewer agent are planned, and not built yet.
 
 ## License
 

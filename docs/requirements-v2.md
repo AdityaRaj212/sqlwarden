@@ -35,7 +35,7 @@ flowchart TD
 | Retrieval is a non-goal | Business definitions are retrieved. Whether that needs embeddings is measured (F23) |
 | Three ways in | MCP is a fourth |
 | Result rows are never sent to a model | The reviewer may see a few rows, for databases that allow it (F24) |
-| Paid models through OpenRouter | Models on Amazon Bedrock, chosen by measurement (F32) |
+| Paid models through OpenRouter | The same models, kept after Bedrock models were measured against them (F32) |
 | LangGraph was planned to come before any version 2 feature ([ADR 0005](adr/0005-agent-loop-repair-and-v2-boundaries.md)) | LangGraph moves to version 2.1, with the feature that needs it |
 
 **What does not change:**
@@ -54,7 +54,7 @@ flowchart TD
 | F24 | **Reviewer agent.** After a query runs, a separate model call checks whether the SQL answers the question. It can accept, or send the SQL back once with a reason. If doubt remains, the answer is returned with a warning. It sees the question, the SQL, the column names, the row count and the first few rows. A setting per database controls whether it sees rows: on for public databases, off for private ones until the operator allows it. |
 | F26 | **Every addition can be switched off** and is measured on its own. [ADR 0018](adr/0018-comparing-evaluation-runs.md)'s rule decides the default: no measured gain means off. |
 | F27 | **Audit.** The log records what was retrieved, the reviewer's verdict and whether it saw rows, and whether the request came through MCP. |
-| F32 | **Models on Amazon Bedrock.** Two are measured on the tuning questions. Version 1's setup is run again on the chosen models, so that every comparison uses the same ones. The existing models stay available in configuration. |
+| F32 | **Models on Amazon Bedrock, measured.** Bedrock models are measured on the tuning questions against version 1's models. *Changed by the owner on 2026-12-20:* version 1's chain was more accurate, so it stays the default, and Bedrock models stay available in configuration ([ADR 0038](adr/0038-version-1s-chain-stays-the-default.md)). |
 
 All are Must.
 
@@ -122,7 +122,7 @@ S1 to S17 still apply. Each row needs at least one test.
 | F30 | New steps shown on the demonstration page |
 | F31 | An analyst agent that splits a broad question into several queries |
 
-**Stretch goal**, after version 2 is complete and only if time remains: knowledge vectors stored in pgvector ([plan](plan-v2.md#stretch-goals)).
+**Stretch goals**, after version 2 is complete and only if time remains ([plan](plan-v2.md#stretch-goals)): knowledge vectors stored in pgvector, and version 1's and version 2's setups on stronger models, on the tuning questions.
 
 **Non-goals:**
 - Sign-in, roles and connecting a database on screen. These are planned for version 3.

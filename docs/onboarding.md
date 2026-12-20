@@ -15,6 +15,7 @@ This guide sets up sqlwarden with Docker Compose and connects a PostgreSQL datab
 - **Your schema and question go to a hosted model.** Table and column names, descriptions and the question are sent to the models in the chain, through OpenRouter. Result rows are never sent.
 - **Sample values are sent too, by default.** `init` reads up to a few distinct values of suitable text columns, and they go into every prompt for that source ([ADR 0011](adr/0011-data-policy-and-sample-values.md)). To stop this for one source, set `sample_values: false` on it. To stop it for every source not marked public, set `sample_values: public_only`. Columns in `exclude_columns` are never sampled and never shown.
 - **Private data is refused with the default models.** They are labelled `may_train`, so a source marked `private` has no allowed model and is refused (see "Private data" below).
+- **An AI assistant can ask questions, if you allow it** (MCP, below). Its rows then go to the assistant's own model, which sqlwarden does not choose. Every source is closed to assistants until you open it.
 - **Every request is logged** in its own audit database: the question, the SQL, each decision and the row count, never the rows themselves ([ADR 0009](adr/0009-audit-log.md)).
 
 ## 1. Create the settings files
@@ -138,6 +139,58 @@ A source marked `private` is served only by models allowed to see it: `local` (o
 - **Add a local model** (Ollama) to `models` and to the chain. The container must be able to reach Ollama, for example at `http://host.docker.internal:11434`, which means Ollama must listen on more than 127.0.0.1. On the development machine a 7B model answered few questions correctly ([ADR 0028](adr/0028-local-model-out-of-the-default-chain.md)). This path has not been tested through Compose.
 - **Add a `no_training` model**, after checking its provider's terms. Choosing such a model for the default configuration is planned work, not done.
 - **Opt in with `allow_may_train: true`** on the source, if sending its schema and questions to `may_train` models is acceptable to you.
+
+## Connecting an AI assistant (MCP)
+
+An assistant or editor that supports the Model Context Protocol (MCP), such as Claude Desktop or VS Code, can ask sqlwarden questions ([ADR 0031](adr/0031-mcp-server-over-standard-input-and-output.md)). The assistant starts `sqlwarden mcp` itself and talks to it over standard input and output. Nothing listens on the network.
+
+**What it means for your data.** The assistant gets the rows, up to 100 per question, and passes them to its own model. sqlwarden's data policy covers only the models sqlwarden calls, not the assistant's. So a source is closed to assistants until you set `mcp: true` on it:
+
+```yaml
+data_sources:
+  - name: bookshop
+    mcp: true          # rows may now reach the assistant's model
+```
+
+Open a `private` source only if its rows may go to the model your assistant uses. The rows are marked as stored data, not instructions, but sqlwarden cannot make the assistant's model respect that: a stored value written to manipulate it reaches it as text.
+
+**The tools.** The assistant sees three:
+
+| Tool | Does |
+|---|---|
+| `list_databases` | The sources open to assistants |
+| `describe_database` | Their tables, columns and descriptions, without sample values |
+| `ask_database` | Answers a question: the outcome, the SQL, up to 100 rows with the full count, and any reason for a refusal |
+
+No tool takes SQL, a model or a limit: sqlwarden's own agent writes every query, and every safety layer applies. A source that is closed, refused by the safety check or unknown gives the assistant the same error, and the real reason goes to the server's log. Requests are recorded in the audit log with entry point `mcp`.
+
+**Setting it up.** The Compose setup above cannot serve MCP yet: its image leaves the MCP package out, and its audit database cannot be reached from outside the containers. Run it from a local checkout instead, with an audit database it can reach ([development guide](development.md)):
+
+1. Install the extra: `uv sync --extra mcp`, in the repository.
+2. Add sqlwarden to the assistant's MCP settings. Most clients use a JSON file like this one; use your own absolute paths:
+
+   ```json
+   {
+     "mcpServers": {
+       "sqlwarden": {
+         "command": "uv",
+         "args": ["run", "--directory", "/path/to/sqlwarden", "--extra", "mcp",
+                  "sqlwarden", "mcp", "--config", "/path/to/sqlwarden.yaml"],
+         "env": {
+           "BOOKSHOP_READER_DSN": "postgresql://...",
+           "SQLWARDEN_AUDIT_DSN": "postgresql://...",
+           "MODEL_KEY_VARIABLE": "..."
+         }
+       }
+     }
+   }
+   ```
+
+   The assistant starts the server with only the environment it is given, so the connection strings must be in `env`, and so must the key of each model in your chain, under the variable its `api_key_env` names. That puts secrets in the client's settings file: keep that file private.
+   If the assistant cannot find `uv`, put its full path in `command` (`which uv` prints it).
+3. Restart the assistant and ask it which databases it can use.
+
+**Not provided through MCP:** a retry on the next model, streamed progress, and use from another machine.
 
 ## Running it
 

@@ -12,7 +12,10 @@ example the next day once a daily quota is back. Output in runs/m5/models/<model
 run.json, records.jsonl, summary.json, calls.jsonl (every call, with its wait and its
 own time). Daily request counts shared between runs are in runs/m5/models/quota.json.
 
-Usage: uv run python scripts/compare_models.py run gemini-3.8-flash [--stage 2]
+M9's Bedrock trial (ADR 0037) has its own spec, and its runs go where the spec says
+(runs/m9/models): pass --spec scripts/model_comparison_m9.yaml before the command.
+
+Usage: uv run python scripts/compare_models.py [--spec <file>] run gemini-3.8-flash [--stage 2]
            [--questions 3,57 --run-id smoke]
            [--agent all-layers|baseline --run-id <id>]   (follow-up runs, ADR 0026)
            [--held-out --run-id <id>]                    (once, ADR 0026)
@@ -69,8 +72,9 @@ from sqlwarden.providers.base import ProviderError
 from sqlwarden.router import Router
 from sqlwarden.semantic import files_sha256
 
-SPEC = Path(__file__).with_name("model_comparison.yaml")
-RUNS = ROOT / "runs" / "m5" / "models"
+DEFAULT_SPEC = Path(__file__).resolve().with_name("model_comparison.yaml")
+SPEC = DEFAULT_SPEC  # set from --spec in main()
+RUNS = ROOT / "runs" / "m5" / "models"  # set from the spec's `runs` in main()
 
 # The served defaults, written out so a change of the library's defaults doesn't change
 # what the experiment measures (as FULL_AGENT in evaluate.py).
@@ -136,6 +140,7 @@ class Stage1(_Strict):
 class Spec(_Strict):
     stage1: Stage1
     reference: Reference
+    runs: Path = Path("runs/m5/models")  # relative to the repository
     models: tuple[Candidate, ...]
 
     def candidate(self, model_id: str) -> Candidate:
@@ -432,7 +437,8 @@ def report(args: argparse.Namespace) -> None:
     base = RUNS / f"report-s{args.stage}"
     base.with_suffix(".json").write_text(json.dumps(data, indent=2) + "\n")
     base.with_suffix(".md").write_text(render_markdown(data))
-    html = ROOT / ".local" / f"model-comparison-s{args.stage}.html"
+    suffix = "" if SPEC == DEFAULT_SPEC else f"-{SPEC.stem.removeprefix('model_comparison_')}"
+    html = ROOT / ".local" / f"model-comparison{suffix}-s{args.stage}.html"
     html.parent.mkdir(exist_ok=True)
     html.write_text(render_html(data))
     for path in (base.with_suffix(".json"), base.with_suffix(".md"), html):
@@ -613,10 +619,9 @@ def _tier_notes(models: list[dict[str, Any]]) -> list[str]:
         )
     if paid:
         notes.append(
-            f"- Paid ({', '.join(paid)}): served through OpenRouter, pinned to one host each. "
-            "Cost is estimated at that host's list price; the account's actual spend, "
-            "read from OpenRouter, can differ (for example where a provider caches "
-            "repeated prompt text at a lower price)."
+            f"- Paid ({', '.join(paid)}): cost is estimated at the list price in the spec "
+            "file (for an OpenRouter model, its pinned host's). The actual bill can differ, "
+            "for example where a provider caches repeated prompt text at a lower price."
         )
     if any(m["id"] == "groq-gpt-oss-120b" for m in finished):
         notes.append(
@@ -717,6 +722,7 @@ finished every question are charted.</p>
 
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--spec", type=Path, default=DEFAULT_SPEC, help="the candidates' file")
     sub = parser.add_subparsers(dest="command", required=True)
     r = sub.add_parser("run")
     r.add_argument("model")
@@ -738,6 +744,9 @@ def main() -> None:
     p = sub.add_parser("report")
     p.add_argument("--stage", type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
+    global SPEC, RUNS  # one spec per process, used throughout
+    SPEC = args.spec.resolve()
+    RUNS = ROOT / load_spec().runs
     if args.command == "run":
         if args.questions and not args.run_id:
             sys.exit(

@@ -1,6 +1,6 @@
 # 0032. Business knowledge is found by keyword search over files
 
-- Status: Accepted (2026-12-18)
+- Status: Accepted (2026-12-18). Superseded by [0036](0036-embeddings-through-an-openai-compatible-endpoint.md) for the embedding model
 - Date: 2026-12-17
 
 ## Context

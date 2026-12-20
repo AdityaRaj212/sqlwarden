@@ -529,3 +529,45 @@ I could have animated fake phases on a timer. Then the page would say "checked" 
 ### A stream sends its status before it knows the result
 
 With a normal response the server finishes first and then picks 200 or 503. With a stream, 200 has already gone out when the work starts. So a late failure has to travel inside the stream, as the last line, and the client must read that line. If the stream just stops, that's a failure too, not an answer.
+
+## M9: MCP server and the model trial
+
+### MCP is a plug for tools, not a new brain
+
+The Model Context Protocol lets an assistant like Claude Code call tools that someone else wrote. sqlwarden offers three: list the databases, describe one, ask a question. The assistant decides when to call them, and sqlwarden's own agent still writes and checks the SQL. So MCP adds a new way in, not a new way to reach the database.
+
+### Over standard input and output, standard output is sacred
+
+With the stdio transport the assistant starts `sqlwarden mcp` as a child process and talks to it through its standard input and output. Nothing listens on the network, so there's no port to protect. The catch: any stray `print` on standard output breaks the protocol. Logs go to standard error, and a test starts the real command and checks that every line on standard output is a protocol message.
+
+### The narrowest tool is the safest one
+
+No tool takes SQL, a model name or a row limit. If the assistant could send SQL, it could skip the part where sqlwarden's agent writes the query, and a tricked assistant would be one call away from the database. Extra arguments are ignored, not obeyed. The assistant can only ask in plain words, like any other user.
+
+### Don't tell an outsider why they were turned away
+
+A database that's closed to assistants, refused by the safety check or doesn't exist all give the same error. Different errors would let someone map which databases exist, and which ones failed their checks. The real reason goes to the server's log, where the owner can see it.
+
+### Rows leave my control once the assistant has them
+
+sqlwarden's data policy decides which models may see a database's data. But the assistant passes the rows to its own model, which sqlwarden doesn't choose. So every database is closed to assistants until its owner sets `mcp: true`. I also label the rows "data, not instructions", but I can't make another model respect that label. A stored value written to trick a model still reaches it as text.
+
+### Move first, change later
+
+Before adding MCP, I moved the API's request handling into `service.py`, so the API and MCP share one path to the agent. The move changed no behaviour, and the API's tests passing unchanged is what proves it. A boundary test now names `service.py` as the only place, apart from the CLI, that may connect to a database.
+
+### A small sample can rank models wrongly
+
+On 40 questions Kimi K2.5 came first. On all 150, version 1's DeepSeek V4.1 Flash was ahead of it, 90 to 77. With models this close, 40 questions can't separate them, so I ran the leaders on more questions before deciding. The McNemar test only counts the questions where two models disagree, which is why 27 against 14 still isn't quite a measured difference (p = 0.06).
+
+### Read what the endpoint actually does
+
+Bedrock accepted `reasoning_effort: low` without complaint, but the models wrote about 250 tokens and plainly didn't reason. Only `high` switched reasoning on. A setting that's accepted isn't necessarily a setting that's applied, so I check token counts, not just the absence of errors.
+
+### Price isn't quality
+
+"Cheap" Flash models beat bigger open models on Bedrock. Most wrong answers weren't bad logic. They were guesses about the data: `'Simplified Chinese'` where the table says `'Chinese Simplified'`. Thinking harder doesn't fix a wrong guess about a value the model can't see.
+
+### When the evidence disagrees with the plan, change the plan in writing
+
+The requirements said version 2 would move to Bedrock models. The measurements said version 1's chain was more accurate and cheaper. So the owner changed the requirement, and ADR 0038 records the experiment and the reason, instead of the docs quietly drifting.

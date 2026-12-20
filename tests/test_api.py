@@ -377,7 +377,7 @@ def test_an_unexpected_error_ends_the_stream_without_its_text(
         raise RuntimeError("internal detail")
 
     api = client(config_path)
-    monkeypatch.setattr("sqlwarden.api.answer", broken)
+    monkeypatch.setattr("sqlwarden.service.answer", broken)
     assert lines(api, "/v1/ask/stream", ASK) == [
         {"type": "error", "status": 500, "detail": "Internal Server Error"}
     ]

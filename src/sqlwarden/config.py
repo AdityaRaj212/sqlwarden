@@ -93,6 +93,9 @@ class DataSourceConfig(_Strict):
     sample_values: bool = True  # this source's own switch (design 4.2)
     data_policy: Literal["private", "public"] = "private"
     allow_may_train: bool = False
+    # Open to MCP clients (ADR 0031). Off by default, whatever the data policy: the rows
+    # then go to the client's own model, which this file's policy does not control.
+    mcp: bool = False
     limits: Limits = Limits()
 
     @model_validator(mode="after")

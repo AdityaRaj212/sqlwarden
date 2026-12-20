@@ -29,7 +29,7 @@ flowchart LR
     agent --> rev
     agent --> router
     rev --> router
-    router --> llm["Models on Amazon Bedrock"]
+    router --> llm["Hosted models (OpenRouter; Bedrock optional)"]
     agent --> gate
     gate --> db[("Your database, read only")]
     know --> files["Knowledge files"]
@@ -88,11 +88,11 @@ An entry is at most 1,000 characters; a longer one is an error that names it. Th
 
 **Search.** Keyword search with BM25, the standard ranking formula: entries sharing rare words with the question score highest. It is about 40 lines of Python and runs in memory. An entry that shares no meaningful word with the question is never returned. The number of entries returned is chosen on the tuning questions from 1, 3 and 5.
 
-**Embeddings, only as a challenger.** Amazon Titan Text Embeddings V2 on Bedrock, with the same API key as the chat models, ranks the same entries by meaning. Vectors are cached beside the knowledge file and made again only for new or changed entries; each question is embedded once. It becomes the method only if it finds the right hint measurably more often.
+**Embeddings, only as a challenger.** Gemini's `gemini-embedding-2`, through an OpenAI-compatible embeddings call ([ADR 0036](adr/0036-embeddings-through-an-openai-compatible-endpoint.md)), ranks the same entries by meaning. Vectors are cached beside the knowledge file and made again only for new or changed entries; each question is embedded once. It becomes the method only if it finds the right hint measurably more often.
 
 **Hybrid, the second challenger.** Both searches run on every question and their rankings are merged by reciprocal rank fusion, so an entry found by either one rises. It wins by the same test.
 
-A source whose data policy excludes Bedrock uses keyword search only.
+A source whose data policy excludes the embedding model uses keyword search only.
 
 **In the prompt.** The entries are a new context item, `knowledge`, shown to both the table-picking and the SQL-writing step. It is labelled **untrusted**: the operator chose the file, but its text may have been copied from anywhere (S18). If the prompt is too long, knowledge is dropped after matched values and before value notes and descriptions.
 
@@ -142,11 +142,11 @@ It replies with `accept` or `reject` and one short reason. What happens next:
 - Requests are recorded with entry point `mcp`.
 - Anything printed to standard output would break the protocol, so a test checks that only protocol messages appear there.
 
-## 6. Models ([ADR 0035](adr/0035-bedrock-models-and-version-2-measurements.md))
+## 6. Models ([ADR 0035](adr/0035-bedrock-models-and-version-2-measurements.md), [ADR 0038](adr/0038-version-1s-chain-stays-the-default.md))
 
 Bedrock's endpoint accepts the same request format as the existing adapter, so the plan is configuration only: a base URL, a key and a model name. The first task of M9 checks this with one small call per model.
 
-The chain holds two models: the better of the two measured, then the other. A request may now need up to 10 calls, so `max_model_calls` and `max_paid_calls` become 10:
+Bedrock models were measured against version 1's chain, and version 1's chain stayed the default: DeepSeek V4.1 Flash, then Gemini 3.8 Flash ([ADR 0038](adr/0038-version-1s-chain-stays-the-default.md)). The reviewer candidates are Kimi K2.5 and GPT-OSS 120B on Bedrock. A request may now need up to 10 calls, so `max_model_calls` and `max_paid_calls` become 10:
 
 | Step | Calls, at most |
 |---|---|
@@ -174,7 +174,7 @@ Rows shown to the reviewer are never logged. The API answer gains two fields, `k
 | The knowledge file is malformed | The source is refused with the reason, as for other semantic files |
 | The embedding model is down, if embeddings were chosen | Keyword search is used, and the answer says so |
 | The reviewer model is down or slow | The answer is returned, marked "not reviewed" |
-| A Bedrock model is rate limited or down | The next model, as in version 1 |
+| A model is rate limited or down | The next model, as in version 1 |
 | The MCP client disconnects | The running request finishes or times out, and is logged |
 | The audit log is down | Nothing runs |
 
@@ -193,7 +193,8 @@ The safety argument does not change: whatever a model writes passes every layer,
 | Choice | Rejected | Why |
 |---|---|---|
 | Keyword search over files | A vector database such as pgvector | A component to run and secure, for at most 73 entries per database here. A stretch goal after version 2 |
-| Embeddings on Bedrock | A local embedding model on Ollama | Every user would have to install and run it |
+| Embeddings from Gemini | Titan on Bedrock | The account's policy denies API-key calls to Titan's endpoint ([ADR 0036](adr/0036-embeddings-through-an-openai-compatible-endpoint.md)) |
+| | A local embedding model on Ollama | Every user would have to install and run it |
 | | Embeddings from the start | More parts, and no evidence yet that they help |
 | A separate reviewer call | Asking the writer to check itself in the same reply | Nothing separate to measure or switch off |
 | | Several answers and a vote | Costs three or more times as much |

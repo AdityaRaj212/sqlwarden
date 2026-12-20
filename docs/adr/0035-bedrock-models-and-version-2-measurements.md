@@ -1,6 +1,6 @@
 # 0035. Models on Amazon Bedrock, and how version 2 is measured
 
-- Status: Accepted (2026-12-18). Supersedes [0026](0026-evaluation-model-and-follow-up-runs.md) for the evaluation model in version 2 (its rule for judging runs stays)
+- Status: Accepted (2026-12-18). Superseded by [0037](0037-kimi-k2-5-joins-the-candidates.md) for the candidates and the rule that orders the chain, and by [0038](0038-version-1s-chain-stays-the-default.md) for the models version 2 runs on. Supersedes [0026](0026-evaluation-model-and-follow-up-runs.md) for the evaluation model in version 2 (its rule for judging runs stays)
 - Date: 2026-12-17
 
 ## Context

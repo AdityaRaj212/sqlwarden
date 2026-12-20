@@ -41,6 +41,13 @@ def test_data_policy_defaults_to_private(tmp_path: Path) -> None:
     assert config.data_source("superhero").data_policy == "private"
 
 
+def test_a_source_is_closed_to_mcp_unless_opened(tmp_path: Path) -> None:
+    # F20, ADR 0031: whatever the data policy, MCP is off until the configuration says so.
+    assert load_config(write(tmp_path, VALID)).data_source("superhero").mcp is False
+    opened = load_config(write(tmp_path, VALID + "    mcp: true\n"))
+    assert opened.data_source("superhero").mcp is True
+
+
 def test_unknown_key_is_an_error(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="row_limt"):
         load_config(write(tmp_path, VALID + "    row_limt: 5\n"))

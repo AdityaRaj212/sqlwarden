@@ -1,17 +1,17 @@
 """The HTTP API (F10, F18; design 2, 6 and 11; ADR 0015).
 
-A thin layer: it validates requests, calls the same agent as `sqlwarden ask` and shapes
-the answer. It holds no business logic, so what is measured is what is served.
+A thin layer: it validates requests, hands them to the service shared with the MCP server
+(sqlwarden.service), which calls the same agent as `sqlwarden ask`, and shapes the answer.
+It holds no business logic, so what is measured is what is served.
 
-- **Startup.** Every data source goes through the safety check (sqlwarden.doctor). A
-  refused source is kept out of service with its reasons; the others serve (design 11).
-  The configuration itself must load, or nothing starts.
+- **Startup.** The service puts every data source through the safety check
+  (sqlwarden.doctor). A refused source is kept out of service with its reasons; the others
+  serve (design 11). The configuration itself must load, or nothing starts.
 - **Requests carry only a source name, a question and an optional hint.** Unknown fields
   are refused (422), so a request can never supply a connection string, a model, a policy
   or a limit (S15, F18).
-- **One router for the process**, so a model that was rate limited stays in its
-  cool-down across requests. Each request still opens its own audit connection and its
-  own data-source connection, as the command line does.
+- **One router for the process**, held by the service, so a model that was rate limited
+  stays in its cool-down across requests.
 - **A rejection or a failed query is an answer** (200, with `outcome` and the reason). An
   HTTP error means the request could not be answered at all: 404 unknown source, 409
   source refused or its semantic files out of date, 503 audit log, database or every
@@ -28,20 +28,15 @@ the answer. It holds no business logic, so what is measured is what is served.
 - **No authentication in v1** (ADR 0015). `sqlwarden serve` listens on 127.0.0.1 unless
   told otherwise, and says so when told otherwise.
 
-Values in rows become JSON: numbers and text as they are (a float NaN or infinity as
-PostgreSQL's text, since JSON has neither), `numeric` as exact text,
-dates and times in ISO 8601, `bytea` as PostgreSQL's hex text, anything else as text.
+Values in rows become JSON by sqlwarden.service.cell.
 """
 
 import asyncio
-import datetime
 import json
 import logging
-import math
 import uuid
 from collections.abc import AsyncIterator, Callable
-from dataclasses import asdict, dataclass
-from decimal import Decimal
+from dataclasses import asdict
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException
@@ -49,19 +44,19 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from sqlwarden.agent import answer
 from sqlwarden.answer import Answer, SourceNotAllowed
-from sqlwarden.audit import AuditLog, AuditUnavailable, PostgresAuditLog
+from sqlwarden.audit import AuditUnavailable
 from sqlwarden.catalog import SchemaError
 from sqlwarden.config import Config, ConfigError, DataSourceConfig, ModelConfig
-from sqlwarden.doctor import Finding, check_source, refused
-from sqlwarden.executor import DatabaseUnavailable, connect
-from sqlwarden.progress import ProgressLog, Step
+from sqlwarden.doctor import Finding, SourceRefused, check_source
+from sqlwarden.executor import DatabaseUnavailable
+from sqlwarden.progress import Step
 from sqlwarden.providers import create_provider
 from sqlwarden.providers.base import Provider, ProviderError, ProviderUnavailable
 from sqlwarden.retry import KEY_ENV, InvalidToken, Signer, signer_from_environment
-from sqlwarden.router import RetryOf, Router
-from sqlwarden.semantic import check_catalog, load_layer
+from sqlwarden.router import RetryOf
+from sqlwarden.service import Job, Service, UnknownSource, notes, outcome, shown_sql
+from sqlwarden.service import cell as cell  # re-exported: it lived here before service.py
 
 MAX_QUESTION_CHARS = 2_000
 MAX_TOKEN_CHARS = 32_000  # a question and a hint of 2,000 characters each fit easily
@@ -141,29 +136,6 @@ class SourceStatus(BaseModel):
     warnings: list[str]
 
 
-@dataclass(frozen=True)
-class _Checked:
-    source: DataSourceConfig
-    findings: list[Finding]
-
-    @property
-    def usable(self) -> bool:
-        return not refused(self.findings)
-
-    def messages(self, level: str) -> list[str]:
-        return [f"{f.check}: {f.message}" for f in self.findings if f.level == level]
-
-
-@dataclass(frozen=True)
-class _Job:
-    """One accepted request: its source exists and passed the safety check."""
-
-    source: DataSourceConfig
-    question: str
-    evidence: str | None
-    retry: RetryOf | None
-
-
 _NDJSON: dict[int | str, dict[str, Any]] = {
     200: {
         "description": "One JSON object per line: `step` lines, then one `answer` or `error`",
@@ -184,8 +156,7 @@ def create_app(
             logger.warning(
                 "%s is not set: retry tokens stop working when the server restarts", KEY_ENV
             )
-    checked = {s.name: _Checked(s, check(config, s)) for s in config.data_sources}
-    router = Router(config, provider_factory)
+    service = Service(config, provider_factory, check)
     app = FastAPI(
         title="sqlwarden",
         summary="Safe text-to-SQL for PostgreSQL",
@@ -194,7 +165,8 @@ def create_app(
 
     @app.get("/v1/health")
     def health() -> dict[str, Any]:
-        usable = sum(c.usable for c in checked.values())
+        checked = service.sources()
+        usable = sum(c.usable for c in checked)
         return {"status": "ok", "usable_sources": usable, "refused_sources": len(checked) - usable}
 
     @app.get("/v1/sources")
@@ -208,7 +180,7 @@ def create_app(
                 problems=c.messages("refuse"),
                 warnings=c.messages("warn"),
             )
-            for c in checked.values()
+            for c in service.sources()
         ]
 
     @app.post("/v1/ask")
@@ -228,10 +200,10 @@ def create_app(
     def retry_stream(request: RetryRequest) -> StreamingResponse:
         return stream(retried(request))
 
-    def asked(request: AskRequest) -> _Job:
+    def asked(request: AskRequest) -> Job:
         return job(request.source, request.question, request.evidence, None)
 
-    def retried(request: RetryRequest) -> _Job:
+    def retried(request: RetryRequest) -> Job:
         try:
             token = signer.read(request.token)
         except InvalidToken as exc:
@@ -239,18 +211,20 @@ def create_app(
         earlier = RetryOf(token.request_id, token.model_id)
         return job(token.source, token.question, token.evidence, earlier)
 
-    def job(name: str, question: str, evidence: str | None, retry: RetryOf | None) -> _Job:
-        entry = checked.get(name)
-        if entry is None:
-            raise HTTPException(404, f"unknown data source {name!r}")
-        if not entry.usable:
-            reasons = "; ".join(entry.messages("refuse"))
-            raise HTTPException(409, f"data source refused by the safety check: {reasons}")
-        return _Job(entry.source, question, evidence, retry)
-
-    def serve(j: _Job, report: Callable[[Step], None] | None = None) -> AskResponse:
+    def job(name: str, question: str, evidence: str | None, retry: RetryOf | None) -> Job:
         try:
-            result = _answer(config, router, j, report)
+            return service.job(name, question, evidence, retry)
+        except UnknownSource as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except SourceRefused as exc:
+            reasons = "; ".join(
+                f"{f.check}: {f.message}" for f in exc.findings if f.level == "refuse"
+            )
+            raise HTTPException(409, f"data source refused by the safety check: {reasons}") from exc
+
+    def serve(j: Job, report: Callable[[Step], None] | None = None) -> AskResponse:
+        try:
+            result = service.answer(j, "api", report)
         except AuditUnavailable as exc:
             raise HTTPException(503, f"{exc}; nothing runs without the audit log") from exc
         except (DatabaseUnavailable, ProviderUnavailable) as exc:
@@ -266,7 +240,7 @@ def create_app(
 
     working: set[asyncio.Task[None]] = set()  # asyncio itself keeps only weak references
 
-    def stream(j: _Job) -> StreamingResponse:
+    def stream(j: Job) -> StreamingResponse:
         async def lines() -> AsyncIterator[str]:
             loop = asyncio.get_running_loop()
             queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
@@ -302,46 +276,14 @@ def create_app(
     return app
 
 
-def _answer(
-    config: Config, router: Router, j: _Job, report: Callable[[Step], None] | None
-) -> Answer:
-    source = j.source
-    with PostgresAuditLog(config.audit.dsn()) as log:
-        audit: AuditLog = ProgressLog(log, report, config.agent.linking) if report else log
-        layer = load_layer(
-            config.semantic_dir, source, config.samples_allowed(source), config.agent.values
-        )
-        with connect(source.dsn()) as conn:
-            check_catalog(conn, layer)
-        return answer(
-            config, source.name, j.question, router, audit, layer, j.evidence,
-            entry_point="api", retry=j.retry,
-        )  # fmt: skip
-
-
 def _response(r: Answer, retry_token: str) -> AskResponse:
     res = r.result
-    notes = []
-    if r.model_output_truncated:
-        notes.append("a reply reached the output limit and may be cut short")
-    if r.context_dropped:
-        notes.append(f"left out to fit the model's context: {', '.join(r.context_dropped)}")
-    outcome: Literal["rows", "rejected", "failed", "stopped"]
-    if res is not None:
-        outcome = "rows"
-    elif r.final is None:
-        outcome = "stopped"
-    elif r.rejection is not None:
-        outcome = "rejected"
-    else:
-        outcome = "failed"
-    sql = r.sql_from_model if r.rejection is not None else r.sql_executed
     return AskResponse(
         request_id=r.request_id,
         source=r.data_source,
-        outcome=outcome,
+        outcome=outcome(r),
         model=r.model_id,
-        sql=sql,
+        sql=shown_sql(r),
         columns=list(res.columns) if res else None,
         rows=[[cell(v) for v in row] for row in res.rows] if res else None,
         row_count=len(res.rows) if res else None,
@@ -363,7 +305,7 @@ def _response(r: Answer, retry_token: str) -> AskResponse:
         linking=LinkingOut(tables=list(r.linking.tables), fallback=r.linking.fallback)
         if r.linking
         else None,
-        notes=notes,
+        notes=notes(r),
         retry_of=r.retry_of,
         retry_token=retry_token,
     )
@@ -375,19 +317,3 @@ def _problem(a: Any) -> str | None:
     if a.failure is not None:
         return f"{a.failure.kind}: {a.failure.message}"
     return None
-
-
-def cell(value: Any) -> Any:
-    """One result value as JSON."""
-    if isinstance(value, float) and not math.isfinite(value):
-        # JSON has no such numbers, and null would read as a missing value.
-        return "NaN" if math.isnan(value) else "Infinity" if value > 0 else "-Infinity"
-    if value is None or isinstance(value, bool | int | float | str):
-        return value
-    if isinstance(value, Decimal):
-        return str(value)  # exact: a float could change the digits
-    if isinstance(value, datetime.date | datetime.time):
-        return value.isoformat()
-    if isinstance(value, bytes | memoryview):
-        return "\\x" + bytes(value).hex()
-    return str(value)

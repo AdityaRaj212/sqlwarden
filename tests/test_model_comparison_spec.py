@@ -57,3 +57,59 @@ def test_there_are_paid_and_free_openrouter_candidates() -> None:
     # Guards the two tests above against passing on an empty list.
     assert PAID and FREE_OPENROUTER
     assert all(c["model"]["base_url"] == OPENROUTER for c in PAID + FREE_OPENROUTER)
+
+
+# M9: the Bedrock candidates (ADR 0035, ADR 0037), in their own spec file so that the
+# M5 runs and report are untouched.
+SPEC_M9 = Path(__file__).parents[1] / "scripts" / "model_comparison_m9.yaml"
+BEDROCK = "https://bedrock-mantle.us-east-1.api.aws/v1"
+
+
+def test_m9_asks_the_same_stage_1_questions_against_the_same_reference() -> None:
+    m5, m9 = yaml.safe_load(SPEC.read_text()), yaml.safe_load(SPEC_M9.read_text())
+    assert m9["stage1"] == m5["stage1"]  # the same 40 questions as ADR 0025's trial
+    assert m9["reference"] == m5["reference"]
+    assert m9["runs"] == "runs/m9/models"  # never mixed with M5's runs or quota
+
+
+def test_m9_compares_version_1s_first_model_with_its_exact_settings() -> None:
+    # The owner's 150-question comparison includes version 1's first model, unchanged.
+    m5 = {c["model"]["id"]: c for c in yaml.safe_load(SPEC.read_text())["models"]}
+    m9 = {c["model"]["id"]: c for c in yaml.safe_load(SPEC_M9.read_text())["models"]}
+    assert m9["deepseek-v4.1-flash-1017"]["model"] == m5["deepseek-v4.1-flash-1017"]["model"]
+
+
+def test_m9_candidates_are_on_bedrock() -> None:
+    models = [
+        c
+        for c in yaml.safe_load(SPEC_M9.read_text())["models"]
+        if c["model"]["id"] != "deepseek-v4.1-flash-1017"  # version 1's model, for comparison
+    ]
+    assert {m["model"]["model"] for m in models} == {
+        "deepseek.v3.2",
+        "minimax.minimax-m2.5",
+        "mistral.devstral-2-123b",
+        "moonshotai.kimi-k2.5",
+        "openai.gpt-oss-120b",
+        "qwen.qwen3-coder-480b-a35b-instruct",
+        "qwen.qwen3-coder-next",
+        "qwen.qwen3-next-80b-a3b-instruct",
+        "zai.glm-5",
+    }
+    for c in models:
+        model = ModelConfig.model_validate(c["model"])
+        assert model.base_url == BEDROCK
+        assert model.api_key_env == "BEDROCK_API_KEY"
+        assert model.tier == "paid"
+        assert model.data_use == "no_training"  # ADR 0035: AWS does not train on prompts
+        assert c["pacing"].get("requests_per_day") is None
+        assert c["price"]["input_per_m"] > 0 and c["price"]["output_per_m"] > 0
+
+
+def test_m9_candidates_get_the_same_prompt_budget() -> None:
+    # Reasoning variants get more output room, but not at the prompt's expense.
+    models = [
+        ModelConfig.model_validate(c["model"])
+        for c in yaml.safe_load(SPEC_M9.read_text())["models"]
+    ]
+    assert {m.context_tokens - m.max_output_tokens for m in models} == {18432 - 4096}

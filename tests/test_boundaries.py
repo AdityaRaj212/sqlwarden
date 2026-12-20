@@ -87,7 +87,7 @@ def test_data_source_connections_are_opened_by_the_tool_and_setup_code() -> None
         "tool.py",  # one connection per request, hidden inside the tool
         "cli.py",  # `sqlwarden init` and the semantic check at start
         "doctor.py",  # the safety check, as the source's own role (M6)
-        "api.py",  # the semantic check at each request, as `ask` does (M6)
+        "service.py",  # the semantic check at each request, as `ask` does (M6; api.py until M9)
     }
 
 
@@ -101,3 +101,13 @@ def test_the_agent_side_has_no_database_access(module: str) -> None:
         "connect", "run_query", "estimate_cost"
     }}  # fmt: skip
     assert "sqlwarden.safety.pipeline.run_checked" not in found
+
+
+def test_the_mcp_server_has_no_database_access_and_no_agent() -> None:
+    # ADR 0031: a thin layer over sqlwarden.service, like the API; it never sees a connection.
+    found = imports(modules()["mcp_server.py"])
+    assert not {i for i in found if i == "psycopg" or i.startswith("psycopg.")}
+    assert not {i for i in found if i.startswith("sqlwarden.executor.") and i[19:] in {
+        "connect", "run_query", "estimate_cost"
+    }}  # fmt: skip
+    assert not {i for i in found if i.startswith(("sqlwarden.agent.", "sqlwarden.tool."))}

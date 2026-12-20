@@ -44,6 +44,7 @@ every checked source is usable and 1 otherwise.
 """
 
 import argparse
+import logging
 import os
 import sys
 from collections.abc import Callable, Sequence
@@ -113,9 +114,12 @@ def main(
     serve_parser = commands.add_parser("serve", help="start the HTTP API")
     serve_parser.add_argument("--host", default="127.0.0.1", help="default: 127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8000, help="default: 8000")
+    mcp_parser = commands.add_parser(
+        "mcp", help="serve MCP clients over standard input and output (needs sqlwarden[mcp])"
+    )
     subs = (
         role_parser, init_parser, doctor_parser, setup_parser, ask_parser, retry_parser,
-        serve_parser,
+        serve_parser, mcp_parser,
     )  # fmt: skip
     for sub in subs:
         sub.add_argument(
@@ -133,6 +137,8 @@ def main(
             return _doctor(config, args.source)
         if args.command == "serve":
             return _serve(config, args, provider_factory)
+        if args.command == "mcp":
+            return _mcp(config)
         if args.command == "audit-setup":
             return _audit_setup(config)
         if args.command == "retry":
@@ -225,6 +231,22 @@ def _serve(
         )
     app = create_app(config, provider_factory)
     uvicorn.run(app, host=args.host, port=args.port)
+    return 0
+
+
+def _mcp(config: Config) -> int:
+    # Standard output carries the protocol, so everything else goes to standard error.
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr)
+    try:
+        from sqlwarden.mcp_server import run
+    except ModuleNotFoundError as exc:
+        if exc.name != "mcp" and not (exc.name or "").startswith("mcp."):
+            raise
+        print(
+            "error: the MCP server needs the extra: pip install 'sqlwarden[mcp]'", file=sys.stderr
+        )
+        return 2
+    run(config)
     return 0
 
 

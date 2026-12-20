@@ -1,0 +1,246 @@
+# M9's model trial (ADR 0035, ADR 0037): the three Bedrock candidates, each alone, on the
+# same 40 stage 1 questions as ADR 0025's trial, with version 1's agent settings.
+# Read by: uv run python scripts/compare_models.py --spec scripts/model_comparison_m9.yaml ...
+#
+# Every candidate uses the existing OpenAI-compatible adapter unchanged (docs/verification.md,
+# "Bedrock check"). Prices are list prices for US East, standard tier, read on the date given.
+# They order the chain (ADR 0037), so they are checked on AWS's pricing page before it is chosen.
+
+stage1:
+  questions: 40
+  seed: 25            # the same sample as scripts/model_comparison.yaml
+
+reference:            # the same local reference as ADR 0025's trial
+  id: local-qwen2.5-coder-7b
+  label: Qwen2.5-Coder 7B (local)
+  run: runs/m4b/local-defaults-tuning
+
+runs: runs/m9/models
+
+models:
+  - label: DeepSeek V3.2 (Bedrock)
+    model:
+      id: bedrock-deepseek-v3.2
+      provider: openai_compatible
+      base_url: https://bedrock-mantle.us-east-1.api.aws/v1
+      model: deepseek.v3.2
+      api_key_env: BEDROCK_API_KEY
+      tier: paid
+      data_use: no_training   # AWS: prompts are not used for training (ADR 0035)
+      context_tokens: 18432   # as every candidate of ADR 0025's trial
+      max_output_tokens: 4096
+      reasoning_effort: low   # accepted; not shown to be honoured
+      temperature: null
+      seed: null
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 0.62, output_per_m: 1.85, read: 2026-12-18, source: "aws.amazon.com/bedrock/pricing (US East, standard)"}
+
+  - label: Qwen3 Next 80B (Bedrock)
+    model:
+      id: bedrock-qwen3-next-80b
+      provider: openai_compatible
+      base_url: https://bedrock-mantle.us-east-1.api.aws/v1
+      model: qwen.qwen3-next-80b-a3b-instruct
+      api_key_env: BEDROCK_API_KEY
+      tier: paid
+      data_use: no_training
+      context_tokens: 18432
+      max_output_tokens: 4096
+      temperature: null       # an instruct model, without a reasoning mode
+      seed: null
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 0.15, output_per_m: 1.20, read: 2026-12-18, source: "third-party trackers (LiteLLM data); not yet confirmed on aws.amazon.com/bedrock/pricing"}
+
+  - label: Kimi K2.5 (Bedrock)
+    model:
+      id: bedrock-kimi-k2.5
+      provider: openai_compatible
+      base_url: https://bedrock-mantle.us-east-1.api.aws/v1
+      model: moonshotai.kimi-k2.5
+      api_key_env: BEDROCK_API_KEY
+      tier: paid
+      data_use: no_training
+      context_tokens: 18432
+      max_output_tokens: 4096
+      reasoning_effort: low
+      temperature: null
+      seed: null
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 0.60, output_per_m: 3.00, read: 2026-12-18, source: "aws.amazon.com/bedrock/pricing (US East, standard)"}
+
+  # Reasoning on (added 2026-12-19). On Bedrock only `reasoning_effort: high` makes these
+  # models reason; `low` and `medium` give no reasoning (docs/verification.md, "Model trial").
+  # Reasoning needs output room: 8,192 tokens, with the context raised by the same amount so
+  # that the prompt budget stays (22,528 - 8,192) x 2.5 = 35,840 characters, as for every
+  # other candidate.
+  - label: DeepSeek V3.2, reasoning (Bedrock)
+    model:
+      id: bedrock-deepseek-v3.2-high
+      provider: openai_compatible
+      base_url: https://bedrock-mantle.us-east-1.api.aws/v1
+      model: deepseek.v3.2
+      api_key_env: BEDROCK_API_KEY
+      tier: paid
+      data_use: no_training
+      context_tokens: 22528
+      max_output_tokens: 8192   # the model's maximum on Bedrock
+      reasoning_effort: high
+      temperature: null
+      seed: null
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 0.62, output_per_m: 1.85, read: 2026-12-18, source: "aws.amazon.com/bedrock/pricing (US East, standard)"}
+
+  - label: Kimi K2.5, reasoning (Bedrock)
+    model:
+      id: bedrock-kimi-k2.5-high
+      provider: openai_compatible
+      base_url: https://bedrock-mantle.us-east-1.api.aws/v1
+      model: moonshotai.kimi-k2.5
+      api_key_env: BEDROCK_API_KEY
+      tier: paid
+      data_use: no_training
+      context_tokens: 22528
+      max_output_tokens: 8192
+      reasoning_effort: high
+      temperature: null
+      seed: null
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 0.60, output_per_m: 3.00, read: 2026-12-18, source: "aws.amazon.com/bedrock/pricing (US East, standard)"}
+
+  # Two stronger candidates, on the owner's request (added 2026-12-19). Both reason through
+  # the existing adapter; GLM 5 only with `reasoning_effort: high`, MiniMax M2.5 always.
+  # Grok 4.3 was considered but refuses the Chat Completions route ("isn't supported on this
+  # route"). Prices: Bedrock pricing page, read through a summary, to be checked on the page.
+  - label: GLM 5, reasoning (Bedrock)
+    model:
+      id: bedrock-glm-5-high
+      provider: openai_compatible
+      base_url: https://bedrock-mantle.us-east-1.api.aws/v1
+      model: zai.glm-5
+      api_key_env: BEDROCK_API_KEY
+      tier: paid
+      data_use: no_training
+      context_tokens: 22528
+      max_output_tokens: 8192
+      reasoning_effort: high
+      temperature: null
+      seed: null
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 1.00, output_per_m: 3.20, read: 2026-12-19, source: "aws.amazon.com/bedrock/pricing (US East, on demand), via a summary; to be checked"}
+
+  - label: MiniMax M2.5, reasoning (Bedrock)
+    model:
+      id: bedrock-minimax-m2.5-high
+      provider: openai_compatible
+      base_url: https://bedrock-mantle.us-east-1.api.aws/v1
+      model: minimax.minimax-m2.5
+      api_key_env: BEDROCK_API_KEY
+      tier: paid
+      data_use: no_training
+      context_tokens: 22528
+      max_output_tokens: 8192
+      reasoning_effort: high
+      temperature: null
+      seed: null
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 0.30, output_per_m: 1.20, read: 2026-12-19, source: "aws.amazon.com/bedrock/pricing (US East, on demand), via a summary; to be checked"}
+
+  # Third round (added 2026-12-19), picked by the owner. A one-prompt check found that GPT-OSS
+  # 120B always reasons (`high` roughly doubles it), and that the other three never do, whatever
+  # `reasoning_effort` says, so they get the no-reasoning budget.
+  - label: GPT-OSS 120B, reasoning (Bedrock)
+    model:
+      id: bedrock-gpt-oss-120b-high
+      provider: openai_compatible
+      base_url: https://bedrock-mantle.us-east-1.api.aws/v1
+      model: openai.gpt-oss-120b
+      api_key_env: BEDROCK_API_KEY
+      tier: paid
+      data_use: no_training
+      context_tokens: 22528
+      max_output_tokens: 8192
+      reasoning_effort: high
+      temperature: null
+      seed: null
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 0.15, output_per_m: 0.60, read: 2026-12-19, source: "third-party price listings (US regions); not yet confirmed on aws.amazon.com/bedrock/pricing"}
+
+  - label: Qwen3 Coder 480B (Bedrock)
+    model:
+      id: bedrock-qwen3-coder-480b
+      provider: openai_compatible
+      base_url: https://bedrock-mantle.us-east-1.api.aws/v1
+      model: qwen.qwen3-coder-480b-a35b-instruct
+      api_key_env: BEDROCK_API_KEY
+      tier: paid
+      data_use: no_training
+      context_tokens: 18432
+      max_output_tokens: 4096
+      temperature: null       # no reasoning mode
+      seed: null
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 0.45, output_per_m: 1.80, read: 2026-12-19, source: "a third-party price listing; not yet confirmed on aws.amazon.com/bedrock/pricing"}
+
+  - label: Qwen3 Coder Next (Bedrock)
+    model:
+      id: bedrock-qwen3-coder-next
+      provider: openai_compatible
+      base_url: https://bedrock-mantle.us-east-1.api.aws/v1
+      model: qwen.qwen3-coder-next
+      api_key_env: BEDROCK_API_KEY
+      tier: paid
+      data_use: no_training
+      context_tokens: 18432
+      max_output_tokens: 4096
+      temperature: null       # no reasoning mode
+      seed: null
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 0.50, output_per_m: 1.20, read: 2026-12-19, source: "a third-party price listing; not yet confirmed on aws.amazon.com/bedrock/pricing"}
+
+  - label: Devstral 2 123B (Bedrock)
+    model:
+      id: bedrock-devstral-2-123b
+      provider: openai_compatible
+      base_url: https://bedrock-mantle.us-east-1.api.aws/v1
+      model: mistral.devstral-2-123b
+      api_key_env: BEDROCK_API_KEY
+      tier: paid
+      data_use: no_training
+      context_tokens: 18432
+      max_output_tokens: 4096
+      temperature: null       # no reasoning mode
+      seed: null
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 0.62, output_per_m: 3.10, read: 2026-12-19, source: "London-region listing, the only one found; US price unknown, so an upper estimate"}
+
+  # Version 1's first model, with its M5 settings unchanged (added 2026-12-20), so the owner's
+  # 150-question comparison runs it on the same days as the Bedrock models.
+  - label: DeepSeek V4.1 Flash 1017 (OpenRouter, paid)
+    model:
+      id: deepseek-v4.1-flash-1017
+      provider: openai_compatible
+      base_url: https://openrouter.ai/api/v1
+      model: deepseek/deepseek-v4.1-flash-1017
+      api_key_env: OPEN_ROUTER_API_KEY_PAID
+      tier: paid
+      data_use: may_train  # depends on the host's terms, not checked
+      context_tokens: 18432
+      max_output_tokens: 4096
+      reasoning_effort: low   # as the other reasoning models that accept it
+      temperature: null
+      seed: null
+      openrouter_hosts: [deepinfra/fp8]  # 8-bit weights; many hosts serve 4-bit
+    pacing:
+      requests_per_minute: 20
+    price: {input_per_m: 0.098, output_per_m: 0.294, read: 2026-12-14, source: openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash-1017/endpoints (deepinfra/fp8)}
