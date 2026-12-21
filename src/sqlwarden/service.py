@@ -138,6 +138,8 @@ def notes(r: Answer) -> list[str]:
         found.append("a reply reached the output limit and may be cut short")
     if r.context_dropped:
         found.append(f"left out to fit the model's context: {', '.join(r.context_dropped)}")
+    if r.knowledge_fallback:
+        found.append(f"knowledge was found by keywords only: {r.knowledge_fallback}")
     return found
 
 

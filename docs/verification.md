@@ -1783,3 +1783,128 @@ error were credited to the second where its own run had them right.
 
 Gemini's answers come from its M5 run on the same 150 questions (`runs/m5/models/gemini-3.8-flash-or-s2/`).
 The first estimate agrees with the chain's measured 68.6% on the held-out questions in M7.
+
+## M10: Business knowledge search
+
+### Knowledge files
+
+`scripts/bird_knowledge.py` turns BIRD's hints into one knowledge file per database
+(`data/bird/semantic/<db>.knowledge.md`): 11 files, 361 entries. Each entry is one distinct hint
+from the 500 BIRD questions, under a heading that names no question (`Note` and 8 characters of
+the hint's hash), in a fixed shuffled order. `--check` confirms the files match what the script
+would write.
+
+### Search test
+
+Run on 2026-12-20 (`scripts/knowledge_search.py`; result in `runs/m10/knowledge-search.json`).
+Of the 150 tuning questions, 107 have a hint. For each one, the test asks whether that hint's entry
+is among the top k entries found for the question, from its database's file
+([ADR 0032](adr/0032-business-knowledge-by-search-over-files.md)). Embeddings used
+`gemini-embedding-001` ([ADR 0039](adr/0039-gemini-embedding-001-for-the-search-test.md), proposed).
+
+| Method | Found at k = 1 | k = 3 | k = 5 |
+|---|---|---|---|
+| Keyword (BM25) | 47.7% | 74.8% | **83.2%** |
+| Embeddings | 52.3% | 72.0% | 76.6% |
+| Hybrid (RRF) | 50.5% | 72.0% | 83.2% |
+
+- **k = 5:** the smallest of 1, 3 and 5 within 2 points of keyword search's best hit rate.
+- **At k = 5,** keyword search found 89 of 107, embeddings 82 and hybrid 89.
+
+| Challenger against keyword | Only keyword found | Only the challenger found | p | Wins (p < 0.025 and more found) |
+|---|---|---|---|---|
+| Embeddings | 14 | 7 | 0.19 | no |
+| Hybrid | 5 | 5 | 1.0 | no |
+
+**Keyword search stays.** The agent finds at most 5 entries per question
+(`agent.knowledge_entries`, default 5). The served path makes no embedding calls, so a source's
+data policy has nothing to check for embeddings (S21).
+
+**Second round, stronger embedding models** (2026-12-21, asked for by the owner;
+`scripts/knowledge_search.py --model ... --out runs/m10/knowledge-search-round2.json`). The rule
+was written into [ADR 0039](adr/0039-gemini-embedding-001-for-the-search-test.md) before the run:
+six challengers in all, each needing p < 0.05 / 6 (about 0.0083) against keyword search. The two
+new models ran through OpenRouter, for well under one cent.
+
+| Method | k = 1 | k = 3 | k = 5 | Found at k = 5 | Only keyword | Only the challenger | p |
+|---|---|---|---|---|---|---|---|
+| Keyword (BM25) | 47.7% | 74.8% | 83.2% | 89 | | | |
+| Embeddings, `gemini-embedding-001` | 52.3% | 72.0% | 76.6% | 82 | 14 | 7 | 0.19 |
+| Hybrid, `gemini-embedding-001` | 50.5% | 72.0% | 83.2% | 89 | 5 | 5 | 1.0 |
+| Embeddings, `qwen/qwen3-embedding-8b` | 51.4% | 73.8% | 79.4% | 85 | 9 | 5 | 0.42 |
+| Hybrid, `qwen/qwen3-embedding-8b` | 57.0% | 78.5% | 83.2% | 89 | 6 | 6 | 1.0 |
+| Embeddings, `google/gemini-embedding-2` | 55.1% | 82.2% | 87.9% | 94 | 6 | 11 | 0.33 |
+| Hybrid, `google/gemini-embedding-2` | 56.1% | 82.2% | **89.7%** | **96** | 2 | 9 | 0.065 |
+
+**Keyword search still stays.** Hybrid search with `gemini-embedding-2` found the most, 96
+against 89, but 9 against 2 is not a measured difference (p = 0.065, above the threshold of
+0.0083, and above 0.05 too). The 18 hints keyword search misses at k = 5 leave little room for any
+method to show a measurable gain on 107 questions.
+
+### Runs A, B and C
+
+Run on 2026-12-20 and 2026-12-21, on the default chain (DeepSeek V4.1 Flash, then Gemini 3.8 Flash),
+on the 150 tuning questions
+(`scripts/evaluate.py --harness agent --chain sqlwarden.yaml --hints {handed|none|retrieved} --stop-on-refusal --runs-dir runs/m10`;
+comparisons by `scripts/compare_runs.py` and `over_runs`). Judged by
+[ADR 0026](adr/0026-evaluation-model-and-follow-up-runs.md)'s rule, as
+[ADR 0035](adr/0035-bedrock-models-and-version-2-measurements.md) asks.
+
+| Run | Hints | Correct of 150 |
+|---|---|---|
+| A | BIRD's hint handed over (version 1's setup) | 101 |
+| B | None | 95 |
+| B, second run | None | 100 |
+| C | Retrieved from the knowledge files, up to 5 entries | 103 |
+| C, second run | Retrieved | 94 |
+
+**First look.**
+
+| Pair | Only the first right | Only the second right | p | Verdict |
+|---|---|---|---|---|
+| B, C | 10 | 18 | 0.185 | unclear: the two sides differ by more than 3, so a second look |
+| A, C | 12 | 14 | 0.845 | no measurable difference |
+| B, A | 12 | 18 | 0.362 | no measurable difference |
+
+**Second look**, both runs of C against both runs of B, per question: C was ahead on 22 questions,
+B on 26, and 102 tied (p = 0.67). **No measurable difference: business knowledge does not
+measurably help on these questions, so `agent.knowledge` stays off by default.**
+
+- **Run-to-run noise is large.** The two runs of B disagree on 17 questions (95 and 100), the two
+  runs of C on 27 (103 and 94). A first-look lead of 8 was within that noise.
+- **Handing BIRD's hint over (run A) did not measurably help either** (against B: 18 against 12,
+  p = 0.36). On this chain the hints matter less than the single first-look numbers suggest, which
+  limits what retrieving them could add.
+- **In run C the right hint was among the entries shown for 89 of the 107 questions that have one**,
+  the same 89 as the search test. On those 89, run C answered 61, as many as run A with the hint
+  handed over.
+- **No prompt dropped the knowledge section** for its size; 148 of 150 questions were shown 5
+  entries.
+- **Rejections:** 2 to 7 per run, all from the allowlist (functions or forms sqlwarden refuses, such
+  as `GROUP_CONCAT` or `LATERAL`). None of the knowledge entries mentions such a function.
+- **Cost:** the five runs used about $1.48 of OpenRouter credit (measured from the key's usage).
+
+### Knowledge on, with hybrid search
+
+After the runs above, the owner turned knowledge on by default and chose hybrid search with
+`google/gemini-embedding-2`, falling back to keyword search
+([ADR 0040](adr/0040-knowledge-on-with-hybrid-search.md)). That is the owner's decision, not the
+result of the rule. A run of that setup on the 150 tuning questions (2026-12-21,
+`--hints retrieved` with the embedding model of `sqlwarden.yaml`; `runs/m10/run-c-hybrid`) is the
+baseline for M11's run D.
+
+| Run | Hints | Correct of 150 |
+|---|---|---|
+| C, hybrid | Retrieved by hybrid search, 5 entries | 100 |
+
+| Against | Only the hybrid run right | Only the other right | p |
+|---|---|---|---|
+| B (first run) | 17 | 12 | 0.46 |
+| B (second run) | 15 | 15 | 1.0 |
+| C with keyword search (first run) | 11 | 14 | |
+| C with keyword search (second run) | 16 | 10 | |
+
+No measurable difference from no hints, as with keyword search. Every question was shown 5
+entries. Before this run, two questions were run live and the hint's rank matched the search
+test's for the same model (first, both times). The run and that check used about $0.35 of
+OpenRouter credit, embeddings included.

@@ -78,10 +78,12 @@ from sqlwarden.evaluation.runner import (
     evaluate,
     load_records,
     prepare_run,
+    with_hints,
 )
 from sqlwarden.evaluation.scorer import GOLD_LIMITS, PREDICTION_LIMITS
 from sqlwarden.evaluation.summary import summarize
 from sqlwarden.executor import DatabaseUnavailable, connect
+from sqlwarden.knowledge import knowledge_path
 from sqlwarden.providers import create_provider
 from sqlwarden.providers.base import (
     Completion,
@@ -166,14 +168,15 @@ def bird_config(tables: dict[str, tuple[str, ...]]) -> Config:
 
 
 def chain_bird_config(bird: Config, chain_file: Config) -> Config:
-    """The BIRD sources with a served configuration's models, chain, routing and agent
-    settings. BIRD sources are public, so every model in the chain may answer them."""
+    """The BIRD sources with a served configuration's models, chain, routing, agent settings
+    and embedding model (ADR 0040). BIRD sources are public, so every model may see them."""
     return bird.model_copy(
         update={
             "models": chain_file.models,
             "chain": chain_file.chain,
             "routing": chain_file.routing,
             "agent": chain_file.agent,
+            "embedding": chain_file.embedding,
         }
     )
 
@@ -218,6 +221,7 @@ def harness_identity(
             "models": [m.model_dump() for m in config.models if m.id in config.chain],
             "routing": config.routing.model_dump(),
             "agent_settings": config.agent.model_dump(),
+            "embedding": config.embedding.model_dump() if config.embedding else None,
             "prompt_template_sha256": context.template_sha256(),
             "chars_per_token": agent.CHARS_PER_TOKEN,
             "budget_chars": {m.id: agent.budget_chars(m) for m in config.models},
@@ -342,6 +346,16 @@ def main() -> None:
         action="store_true",
         help="with --chain: stop, to resume later, at a rate limit or when out of credit",
     )
+    parser.add_argument(
+        "--hints",
+        choices=("handed", "none", "retrieved"),
+        default="handed",
+        help="with --chain: BIRD's hint handed over (version 1), left out, or found by "
+        "knowledge search in data/bird/semantic/<db>.knowledge.md (ADR 0035's runs A, B, C)",
+    )
+    parser.add_argument(
+        "--runs-dir", type=Path, help=f"where the run goes; default {RUNS.relative_to(ROOT)}"
+    )
     args = parser.parse_args()
     if args.stop_on_refusal and not args.chain:
         sys.exit("--stop-on-refusal applies to --chain only")
@@ -354,6 +368,8 @@ def main() -> None:
         sys.exit("--ablation applies to the agent only")
     if args.chain and (args.harness != "agent" or args.ablation != "none"):
         sys.exit("--chain runs the agent as served: no baseline, no ablation")
+    if args.hints != "handed" and not args.chain:
+        sys.exit("--hints applies to --chain runs")
     run_id = args.run_id or "-".join(
         [args.harness] + ([args.ablation] if args.ablation != "none" else []) + ["tuning"]
     )
@@ -373,6 +389,13 @@ def main() -> None:
     try:
         if args.chain:
             config = chain_bird_config(config, load_config(args.chain))
+            config = config.model_copy(
+                update={"agent": with_hints(config.agent, args.hints)}
+            )  # recorded in the run's identity
+            if args.hints == "retrieved" and not any(
+                knowledge_path(SEMANTIC_DIR, s.name).exists() for s in config.data_sources
+            ):
+                sys.exit("--hints retrieved needs the knowledge files: scripts/bird_knowledge.py")
             model = {"local_models": chain_identity(config)}
         else:
             found = provider.identity()
@@ -384,7 +407,8 @@ def main() -> None:
     except (ProviderError, SchemaError, ConfigError, DatabaseUnavailable) as exc:
         sys.exit(f"error: {exc}")
 
-    run_dir = (ROOT / "runs" / "m7" if args.held_out else RUNS) / run_id
+    default_dir = ROOT / "runs" / "m7" if args.held_out else RUNS
+    run_dir = (args.runs_dir.resolve() if args.runs_dir else default_dir) / run_id
     records_path = run_dir / "records.jsonl"
     session = {
         "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -396,6 +420,7 @@ def main() -> None:
     )
     if args.held_out:
         identity["split"] = "held-out"
+    identity["hints"] = args.hints
     if stop_on_refusal:
         identity["stop_on_refusal"] = True
     stopped: str | None = None
@@ -412,7 +437,7 @@ def main() -> None:
                     if stop_on_refusal
                     else create_provider,
                 )
-                answers = chain_answers(config, router, audit, layers, config.agent)
+                answers = chain_answers(config, router, audit, layers, config.agent, args.hints)
             elif args.harness == "baseline":
                 answers = baseline_answers(config, provider, audit)
             else:
@@ -429,7 +454,7 @@ def main() -> None:
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps({k: summary[k] for k in ("finished", "correct", "execution_accuracy")}))
     print(f"outcomes: {summary['outcomes']}")
-    print(f"details: {run_dir.relative_to(ROOT)}")
+    print(f"details: {run_dir.relative_to(ROOT) if run_dir.is_relative_to(ROOT) else run_dir}")
     if stopped:
         sys.exit(f"stopped: {stopped}. Run the same command again to resume.")
 

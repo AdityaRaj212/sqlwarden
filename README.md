@@ -83,7 +83,7 @@ flowchart LR
 - **Safety checks:** the only way the model's SQL can reach your database.
 - **Description of your tables:** names, keys, sample values and your own notes, so the model understands the data.
 
-**What the model sees:** your question, table and column names, descriptions, and a few sample values, which you can turn off. Result rows are never sent to it. If you connect an AI assistant, the rows go to the assistant and its own model, so each database stays closed to assistants until you open it.
+**What the model sees:** your question, table and column names, descriptions, a few sample values, which you can turn off, and the notes found in your knowledge file, if you write one. The question and those notes also go to the embedding model, if the database's data policy allows it. Result rows are never sent to either. If you connect an AI assistant, the rows go to the assistant and its own model, so each database stays closed to assistants until you open it.
 
 ## Results
 
@@ -146,7 +146,7 @@ Python, FastAPI, PostgreSQL, [sqlglot](https://github.com/tobymao/sqlglot) (read
 
 ## Status
 
-Version 1 is complete. [Version 2](docs/requirements-v2.md) is in progress. The MCP server is built. Search over business definitions (RAG) and a reviewer agent are planned, and not built yet.
+Version 1 is complete. [Version 2](docs/requirements-v2.md) is in progress. The MCP server is built. Search over business definitions (RAG) is built and on by default, using hybrid keyword and embedding search. On BIRD's tuning questions it made no measurable difference ([verification](docs/verification.md#runs-a-b-and-c)); it is on by the owner's choice, because a database without a knowledge file is unaffected ([ADR 0040](docs/adr/0040-knowledge-on-with-hybrid-search.md)). A reviewer agent is planned, and not built yet.
 
 ## License
 

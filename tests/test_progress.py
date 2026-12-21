@@ -68,3 +68,10 @@ def test_after_a_refusal_only_an_escalation_is_certain() -> None:
     got = steps(event("allowlist", "rejected"), event("cost", "rejected"))
     assert [s.next for s in got] == [None, None]
     assert steps(event("route", "escalated"))[0].next == "generate"
+
+
+def test_the_knowledge_search_does_not_change_what_comes_next() -> None:
+    # ADR 0032: the search runs before linking, so the next phase is still linking.
+    got = steps(REQUEST, event("knowledge", "found", detail="entries: A"))
+    assert [s.next for s in got] == ["link", "link"]
+    assert steps(REQUEST, event("knowledge", "none"), linking=False)[1].next == "generate"

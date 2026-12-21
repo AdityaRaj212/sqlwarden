@@ -26,7 +26,7 @@ import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import psycopg
 
@@ -45,6 +45,10 @@ from sqlwarden.safety.pipeline import Attempt
 from sqlwarden.semantic import SemanticLayer
 
 type AnswerFn = Callable[[BirdQuestion], Answer]
+# How BIRD's hint reaches the agent (ADR 0035's runs): handed over with the question, as
+# in version 1 (run A); left out (run B); or found by knowledge search in the source's
+# knowledge file, which holds every hint of its database (run C, scripts/bird_knowledge.py).
+type Hints = Literal["handed", "none", "retrieved"]
 
 
 class RunStopped(Exception):
@@ -87,6 +91,7 @@ class QuestionRecord:
     widened_at: int | None = None
     context_dropped: list[str] | None = None
     matched_values: list[str] | None = None
+    knowledge: list[str] | None = None  # headings of the knowledge entries found (M10)
     sql_from_model: str | None = None
     sql_executed: str | None = None
     rejection_reason: str | None = None
@@ -132,17 +137,25 @@ def chain_answers(
     audit: AuditLog,
     layers: dict[str, SemanticLayer],
     settings: AgentSettings,
+    hints: Hints = "handed",
 ) -> AnswerFn:
     """The agent on the configured model chain, as served (M5). Which model answered each
     question, and why the request moved along the chain, is in its record's `route`."""
 
+    used = with_hints(settings, hints)
+
     def answer(q: BirdQuestion) -> Answer:
         return agent.answer(
-            config, q.db_id, q.question, router, audit, layers[q.db_id], q.evidence,
-            entry_point="evaluation", settings=settings,
+            config, q.db_id, q.question, router, audit, layers[q.db_id],
+            q.evidence if hints == "handed" else None, entry_point="evaluation", settings=used,
         )  # fmt: skip
 
     return answer
+
+
+def with_hints(settings: AgentSettings, hints: Hints) -> AgentSettings:
+    """The agent's settings for a hints mode: knowledge search on only when retrieving."""
+    return settings.model_copy(update={"knowledge": hints == "retrieved"})
 
 
 def evaluate(
@@ -263,6 +276,7 @@ def _answer_fields(answer: Answer) -> dict[str, Any]:
         "widened_at": answer.widened_at,
         "context_dropped": list(answer.context_dropped),
         "matched_values": list(answer.matched_values),
+        "knowledge": list(answer.knowledge),
         "calls": [asdict(c) for c in answer.calls],
         "attempts": [_attempt_fields(a) for a in answer.attempts],
         "route": [asdict(n) for n in answer.route],

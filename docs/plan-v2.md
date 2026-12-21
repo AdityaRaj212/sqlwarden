@@ -1,6 +1,6 @@
 # Version 2 build plan
 
-Status: **approved, Phase 2** (2026-12-18), together with [design-v2.md](design-v2.md) and ADRs 0031 to 0035. Nothing is built.
+Status: **approved, Phase 2** (2026-12-18), together with [design-v2.md](design-v2.md) and ADRs 0031 to 0035. M9 and M10 are built; M11 and M12 are not.
 
 The [rules for every milestone](plan.md#rules-for-every-milestone) of version 1 still apply. Milestone numbers continue from it.
 
@@ -42,6 +42,8 @@ M9 gives something to use on its own: an assistant asking sqlwarden a question. 
 
 ## M10: Business knowledge
 
+*Done 2026-12-21. Keyword search with 5 entries won the search test, also against stronger embedding models in a second round ([ADR 0039](adr/0039-gemini-embedding-001-for-the-search-test.md)). Runs A, B and C, with a second look at B and C, showed no measurable difference ([verification](verification.md#runs-a-b-and-c)). The owner then turned knowledge on by default, found by hybrid search with `gemini-embedding-2`, falling back to keyword search ([ADR 0040](adr/0040-knowledge-on-with-hybrid-search.md)). A run of that setup on the tuning questions is the baseline for M11's run D.*
+
 **Goal:** the model gets the definitions that matter for a question.
 
 **Tasks**
@@ -57,7 +59,7 @@ M9 gives something to use on its own: an assistant asking sqlwarden a question. 
 - The search results and the three runs are in `verification.md`, whatever they show.
 - The default is set by the rule, not by preference.
 
-**Test plan:** unit tests for parsing, ranking and the size budget; a hostile entry through the whole pipeline (S18); a private source with embeddings on a model it does not allow (S21).
+**Test plan:** unit tests for parsing, ranking and the size budget; a hostile entry through the whole pipeline (S18); a private source with embeddings on a model it does not allow (S21). *S21: tested in the agent (a private source never calls a `may_train` embedding model) and in `doctor`.*
 
 **New dependency:** none. Embeddings come from Gemini through an OpenAI-compatible call, over the HTTP client the package already uses ([ADR 0036](adr/0036-embeddings-through-an-openai-compatible-endpoint.md)).
 

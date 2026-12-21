@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from sqlwarden.config import ConfigError, load_config
+from sqlwarden.config import Config, ConfigError, load_config
 
 VALID = """
 models:
@@ -208,3 +208,60 @@ class TestModelsAndRouting:
         text = VALID + "routing:\n  deadline_seconds: null\n  max_paid_calls: 0\n"
         routing = load_config(write(tmp_path, text)).routing
         assert (routing.deadline_seconds, routing.max_paid_calls) == (None, 0)
+
+
+class TestKnowledgeAndEmbedding:
+    """ADR 0040: knowledge on, hybrid search, an embedding model under the data policy."""
+
+    EMBEDDING = """
+embedding:
+  base_url: https://openrouter.ai/api/v1
+  model: google/gemini-embedding-2
+  api_key_env: TEST_EMBEDDING_KEY
+  data_use: may_train
+"""
+
+    def config(self, tmp_path: Path, extra: str = "", policy: str = "public") -> Config:
+        text = VALID.replace("data_policy: public", f"data_policy: {policy}") + extra
+        return load_config(write(tmp_path, text))
+
+    def test_knowledge_is_on_and_hybrid_by_default(self, tmp_path: Path) -> None:
+        agent = self.config(tmp_path).agent
+        assert (agent.knowledge, agent.knowledge_search, agent.knowledge_entries) == (
+            True, "hybrid", 5,
+        )  # fmt: skip
+
+    def test_no_embedding_section_means_no_embedding_model(self, tmp_path: Path) -> None:
+        config = self.config(tmp_path)
+        assert config.embedding is None
+        assert config.embedding_for(config.data_source("superhero")) is None
+
+    def test_the_embedding_model_loads_with_a_short_timeout(self, tmp_path: Path) -> None:
+        embedding = self.config(tmp_path, self.EMBEDDING).embedding
+        assert embedding is not None
+        assert (embedding.model, embedding.data_use) == ("google/gemini-embedding-2", "may_train")
+        assert embedding.timeout_seconds == 10.0
+
+    @pytest.mark.parametrize(
+        ("policy", "allow", "data_use", "allowed"),
+        [
+            ("public", False, "may_train", True),
+            ("private", False, "may_train", False),  # S21
+            ("private", True, "may_train", True),
+            ("private", False, "no_training", True),
+            ("private", False, "local", True),
+        ],
+    )
+    def test_the_data_policy_decides_whether_a_source_may_use_it(
+        self, tmp_path: Path, policy: str, allow: bool, data_use: str, allowed: bool
+    ) -> None:
+        extra = self.EMBEDDING.replace("may_train", data_use)
+        text = VALID.replace("data_policy: public", f"data_policy: {policy}")
+        if allow:
+            text = text.replace("data_policy:", "allow_may_train: true\n    data_policy:")
+        config = load_config(write(tmp_path, text + extra))
+        assert (config.embedding_for(config.data_source("superhero")) is not None) is allowed
+
+    def test_unknown_search_method(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError, match="knowledge_search"):
+            self.config(tmp_path, "agent:\n  knowledge_search: vectors\n")

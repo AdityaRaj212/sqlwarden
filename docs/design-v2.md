@@ -33,6 +33,7 @@ flowchart LR
     agent --> gate
     gate --> db[("Your database, read only")]
     know --> files["Knowledge files"]
+    know --> emb["Embedding model (hybrid search)"]
 ```
 
 | New part | Module | Does | Does not |
@@ -40,6 +41,7 @@ flowchart LR
 | MCP server | `mcp_server.py` | Turns three MCP tools into calls of the service | Hold any logic, or see a connection |
 | Service | `service.py` | What the API does today between a request and the agent: source checks, audit log, semantic files | Know about HTTP or MCP |
 | Knowledge search | `knowledge.py` | Loads a source's knowledge file and ranks its entries for a question | Call the database |
+| Ranking by meaning | `hybrid.py` | Embeds entries (cached) and the question, ranks by similarity ([ADR 0040](adr/0040-knowledge-on-with-hybrid-search.md)) | Decide the policy, or fail a request |
 | Reviewer | `reviewer.py` | Builds the review prompt and reads the verdict | Run SQL, or change an answer |
 
 The agent loop, context boundary, router, safety pipeline and audit log stay. They gain steps, not new rules.
@@ -86,13 +88,13 @@ Order total minus refunds. Excludes tax.
 
 An entry is at most 1,000 characters; a longer one is an error that names it. The file is optional. Because each source reads only its own file, S20 holds by construction.
 
-**Search.** Keyword search with BM25, the standard ranking formula: entries sharing rare words with the question score highest. It is about 40 lines of Python and runs in memory. An entry that shares no meaningful word with the question is never returned. The number of entries returned is chosen on the tuning questions from 1, 3 and 5.
+**Search.** Keyword search with BM25, the standard ranking formula: entries sharing rare words with the question score highest. It is about 40 lines of Python and runs in memory. An entry that shares no meaningful word with the question is never returned. The number of entries returned is chosen on the tuning questions from 1, 3 and 5. The search test chose 5, and keyword search beat both challengers ([verification](verification.md#search-test)).
 
-**Embeddings, only as a challenger.** Gemini's `gemini-embedding-2`, through an OpenAI-compatible embeddings call ([ADR 0036](adr/0036-embeddings-through-an-openai-compatible-endpoint.md)), ranks the same entries by meaning. Vectors are cached beside the knowledge file and made again only for new or changed entries; each question is embedded once. It becomes the method only if it finds the right hint measurably more often.
+**Embeddings.** An OpenAI-compatible embeddings call ([ADR 0036](adr/0036-embeddings-through-an-openai-compatible-endpoint.md)) ranks the same entries by meaning. The search test measured three models ([ADR 0039](adr/0039-gemini-embedding-001-for-the-search-test.md)); none beat keyword search measurably.
 
-**Hybrid, the second challenger.** Both searches run on every question and their rankings are merged by reciprocal rank fusion, so an entry found by either one rises. It wins by the same test.
+**Hybrid, the default by the owner's decision** ([ADR 0040](adr/0040-knowledge-on-with-hybrid-search.md)). Both searches run on every question and their rankings are merged by reciprocal rank fusion, so an entry found by either one rises. It found the most hints in the search test (96 of 107 with `gemini-embedding-2`, against 89 for keyword search), not measurably more. The embedding model is `google/gemini-embedding-2` through OpenRouter, set in an `embedding` section (`sqlwarden.hybrid`). Entry vectors are cached beside the knowledge file and made again only for new or changed entries; the question is embedded on each request and never stored.
 
-A source whose data policy excludes the embedding model uses keyword search only.
+**Keyword search is the fallback, never an error.** A source whose data policy excludes the embedding model (S21), a missing key, a timeout (10 s) or a failed call: the request uses keyword search, and the audit event names the method and why. A failed call is also noted in the answer.
 
 **In the prompt.** The entries are a new context item, `knowledge`, shown to both the table-picking and the SQL-writing step. It is labelled **untrusted**: the operator chose the file, but its text may have been copied from anywhere (S18). If the prompt is too long, knowledge is dropped after matched values and before value notes and descriptions.
 

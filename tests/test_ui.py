@@ -264,7 +264,8 @@ def test_untrusted_text_never_reaches_markdown(
     known = [("request", "recorded"), ("model", "ok"), ("model", "error"), ("link", "linked"),
              ("link", "fallback"), ("allowlist", "accepted"), ("allowlist", "rejected"),
              ("cost", "rejected"), ("execute", "succeeded"), ("execute", "failed"),
-             ("route", "left"), ("route", EVIL), (EVIL, EVIL)]  # fmt: skip
+             ("route", "left"), ("route", EVIL), ("knowledge", "found"),
+             (EVIL, EVIL)]  # fmt: skip
     replies(*(step(stage, decision, None, **evil) for stage, decision in known), **changes)
     at = ask(page(), EVIL)
     ask(at, EVIL)  # two answers, so the session list shows the question as well

@@ -397,3 +397,18 @@ def test_cells_become_json() -> None:
     assert cell(1.5) == 1.5
     # Not null, which would read as a missing value; the text is PostgreSQL's.
     assert [cell(float(v)) for v in ("nan", "inf", "-inf")] == ["NaN", "Infinity", "-Infinity"]
+
+
+@pytest.mark.db
+def test_the_answer_lists_the_knowledge_entries_used(config_path: Path) -> None:
+    (config_path.parent / "semantic" / "test.knowledge.md").write_text(
+        "## Fruit name\nThe name column holds a fruit.\n\n## Unrelated\nNothing in common.\n"
+    )
+    asked = {"source": "test", "question": "Which fruit names are there?"}
+    on = client(config_path, '["items"]', "SELECT name FROM items").post("/v1/ask", json=asked)
+    assert on.json()["knowledge"] == ["Fruit name"]  # on by default (ADR 0040)
+    assert on.json()["notes"] == []  # no embedding model configured: keyword search, quietly
+    with config_path.open("a") as f:
+        f.write("agent:\n  knowledge: false\n")
+    off = client(config_path, '["items"]', "SELECT name FROM items").post("/v1/ask", json=asked)
+    assert off.json()["knowledge"] == []

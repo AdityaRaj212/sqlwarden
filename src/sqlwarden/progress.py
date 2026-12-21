@@ -66,8 +66,10 @@ class ProgressLog:
                     model=record.model_id, duration_ms=record.duration_ms,
                 )  # fmt: skip
             case EventRecord():
-                # Other moves along the chain do not change what comes next.
-                if record.stage != "route" or record.decision == "escalated":
+                # Other moves along the chain, and the knowledge search before linking
+                # (ADR 0032), do not change what comes next.
+                moved = record.stage == "route" and record.decision != "escalated"
+                if not moved and record.stage != "knowledge":
                     self._next = _AFTER.get((record.stage, record.decision))
                 return Step(
                     record.stage, record.decision, self._next,

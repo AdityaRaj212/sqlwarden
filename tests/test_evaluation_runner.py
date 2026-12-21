@@ -7,6 +7,7 @@ question finishes, which is what makes a run resumable.
 
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -17,6 +18,7 @@ from sqlwarden.audit import RequestRecord
 from sqlwarden.config import AgentSettings, Config, DataSourceConfig, Limits, ModelConfig
 from sqlwarden.evaluation.dataset import BirdQuestion
 from sqlwarden.evaluation.runner import (
+    Hints,
     RetryPolicy,
     RunStopped,
     agent_answers,
@@ -28,6 +30,7 @@ from sqlwarden.evaluation.runner import (
 )
 from sqlwarden.evaluation.summary import summarize
 from sqlwarden.executor import connect
+from sqlwarden.knowledge import Entry
 from sqlwarden.providers.base import (
     ProviderConfigError,
     ProviderError,
@@ -408,3 +411,37 @@ def test_chain_records_the_route(gold: psycopg.Connection, tmp_path: Path) -> No
     assert [(n["model_id"], n["action"], n["reason"]) for n in record["route"]] == [
         ("first", "left", "rate_limited")
     ]
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("env")
+@pytest.mark.parametrize(
+    ("hints", "hint_shown", "knowledge_shown"),
+    [("handed", True, False), ("none", False, False), ("retrieved", False, True)],
+)
+def test_hints_are_handed_over_left_out_or_retrieved(
+    gold: psycopg.Connection, tmp_path: Path, hints: Hints, hint_shown: bool, knowledge_shown: bool
+) -> None:
+    # ADR 0035's runs A, B and C. The knowledge file holds the question's hint, as the
+    # BIRD files made by scripts/bird_knowledge.py do; the setting itself stays off unless
+    # the hints are retrieved.
+    from tests.test_agent import chain_config, make_layer
+
+    config = chain_config()
+    provider = FakeProvider([fenced("SELECT count(*) FROM orders")], "first")
+    layer = replace(make_layer(), knowledge=(Entry("Note 1", "shipped orders are status S"),))
+    answers = chain_answers(
+        config, Router(config, lambda m: provider), RecordingAudit(), {"shop": layer},
+        AgentSettings(linking=False), hints=hints,
+    )  # fmt: skip
+    count = f"SELECT count(*) FROM {TEST_SCHEMA}.orders"
+    question = BirdQuestion(
+        1, "shop", "how many orders?", "shipped orders are status S", count, "simple"
+    )
+    records = tmp_path / "records.jsonl"
+    evaluate([question], answers, gold, records)
+    (prompt,) = provider.prompts
+    assert ("### Hint (untrusted" in prompt) == hint_shown
+    assert ("### Business knowledge (untrusted" in prompt) == knowledge_shown
+    (record,) = read_lines(records)
+    assert record["knowledge"] == (["Note 1"] if knowledge_shown else [])

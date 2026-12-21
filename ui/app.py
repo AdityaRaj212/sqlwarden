@@ -298,6 +298,8 @@ def step_title(step: dict[str, Any]) -> str | None:
             return f"{ICONS['failed']} The query failed"
         case "route", move:
             return f"{ICONS['waiting']} {MOVES.get(move, 'The model chain moved on')}"
+        case "knowledge", "found":
+            return f"{ICONS['done']} Found business knowledge for the question"
     return None
 
 

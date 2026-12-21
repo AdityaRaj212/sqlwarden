@@ -138,6 +138,7 @@ This example is abridged. Its values are shortened, and the model ids are those 
   "route": [],
   "linking": {"tables": ["authors", "books", "order_items"], "fallback": null},
   "notes": [],
+  "knowledge": [],
   "retry_of": null,
   "retry_token": "eyJ2IjoxLCJyZXF1ZXN0X2lkIjoi….nN6Z-B2MYh1f…"
 }
@@ -162,6 +163,7 @@ This example is abridged. Its values are shortened, and the model ids are those 
 | `route` | list | Each move along the model chain: `{model, action, reason, detail}` |
 | `linking` | object or null | `{tables, fallback}`: the tables the model was shown. `fallback` is set when the whole schema was shown instead |
 | `notes` | list of strings | Warnings about this answer, for example that a model's reply hit its output limit |
+| `knowledge` | list of strings | The headings of the knowledge entries the model was shown (see [Business knowledge](onboarding.md#business-knowledge-optional)). Empty when the source has no knowledge file, `agent.knowledge` is off, or nothing matched |
 | `retry_of` | UUID or null | For a retry: the `request_id` of the request it repeats |
 | `retry_token` | string | Send it to `POST /v1/retry` to ask again on another model. It expires after 24 hours |
 

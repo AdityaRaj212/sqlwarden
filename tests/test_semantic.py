@@ -12,6 +12,7 @@ import yaml  # type: ignore[import-untyped]
 from sqlwarden import catalog
 from sqlwarden.config import DataSourceConfig, Limits
 from sqlwarden.executor import connect
+from sqlwarden.knowledge import Entry, knowledge_path
 from sqlwarden.semantic import (
     SemanticError,
     build_values,
@@ -179,7 +180,27 @@ class TestLoad:
         overrides_path(semantic_dir, "shop").write_text("glossary: []\n")
         second = files_sha256(semantic_dir, "shop")
         values_path(semantic_dir, "shop").write_text(values_text())
-        assert len({first, second, files_sha256(semantic_dir, "shop")}) == 3
+        third = files_sha256(semantic_dir, "shop")
+        knowledge_path(semantic_dir, "shop").write_text("## Term\nMeaning.\n")
+        assert len({first, second, third, files_sha256(semantic_dir, "shop")}) == 4
+
+    def test_the_knowledge_file_is_loaded_with_the_layer(self, semantic_dir: Path) -> None:
+        assert load_layer(semantic_dir, source(), samples_allowed=True).knowledge == ()
+        knowledge_path(semantic_dir, "shop").write_text("## Term\nMeaning.\n")
+        layer = load_layer(semantic_dir, source(), samples_allowed=True)
+        assert layer.knowledge == (Entry("Term", "Meaning."),)
+
+    def test_another_sources_knowledge_is_never_loaded(self, semantic_dir: Path) -> None:  # S20
+        knowledge_path(semantic_dir, "shop").write_text("## Term\nMeaning.\n")
+        knowledge_path(semantic_dir, "shop_hr").write_text("## Salary band\nSecret.\n")
+        knowledge_path(semantic_dir, "hr").write_text("## Payroll\nSecret.\n")
+        layer = load_layer(semantic_dir, source(), samples_allowed=True)
+        assert layer.knowledge == (Entry("Term", "Meaning."),)
+
+    def test_a_malformed_knowledge_file_refuses_the_source(self, semantic_dir: Path) -> None:
+        knowledge_path(semantic_dir, "shop").write_text("loose text\n## Term\nMeaning.\n")
+        with pytest.raises(SemanticError, match=r"shop\.knowledge\.md: line 1"):
+            load_layer(semantic_dir, source(), samples_allowed=True)
 
 
 class TestValueIndex:

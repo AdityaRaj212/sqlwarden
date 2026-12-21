@@ -96,6 +96,19 @@ models:
 
 chain: [deepseek-v4.1-flash, gemini-3.8-flash-paid]
 
+# The embedding model of hybrid knowledge search (ADR 0040). It sees questions and knowledge
+# entries, so its data_use is checked against each source's data policy, like a chat model:
+# a may_train model is used only for public sources (or allow_may_train). Without this
+# section, a missing key, or a failed call, knowledge is found by keyword search alone.
+# For private data, point it at a local model instead, for example Ollama's
+# http://127.0.0.1:11434/v1 with data_use: local and no api_key_env.
+embedding:
+  base_url: https://openrouter.ai/api/v1
+  model: google/gemini-embedding-2
+  api_key_env: OPENROUTER_API_KEY
+  data_use: may_train
+  timeout_seconds: 10
+
 # Per-request limits and the cool-down (design 5.3, S17). These are the defaults.
 routing:
   max_model_calls: 8                # every call counts, a failed one too
@@ -147,6 +160,12 @@ agent:
   values: false                     # stored values that match the question's words (ADR 0019)
   rules: false                      # five PostgreSQL rules (ADR 0021)
   examples: false                   # three worked examples on a made-up schema (ADR 0022)
+  # Business knowledge from <source>.knowledge.md (ADR 0032, 0040). On by the owner's
+  # decision: on BIRD's tuning questions it made no measurable difference, but writing the
+  # file is the opt-in, and a source without one is unaffected.
+  knowledge: true
+  knowledge_search: hybrid          # keyword and embedding rankings merged; or: keyword
+  knowledge_entries: 5              # the most entries shown per question (the search test chose 5)
 
 # Nothing runs unless the audit log can be written (ADR 0009). This is the default:
 audit:

@@ -46,6 +46,7 @@ from psycopg.conninfo import conninfo_to_dict
 from sqlwarden.catalog import CATALOG_LIMITS, SchemaError
 from sqlwarden.config import Config, ConfigError, DataSourceConfig
 from sqlwarden.executor import DatabaseUnavailable, QueryFailure, connect, run_query
+from sqlwarden.knowledge import Entry
 from sqlwarden.semantic import check_catalog, load_layer
 
 MIN_VERSION = 150000  # ADR 0003: 15 to 18 are tested
@@ -171,10 +172,37 @@ def check_source(config: Config, source: DataSourceConfig) -> list[Finding]:
                 findings.append(Finding("refuse", "semantic_files", str(exc)))
             else:
                 findings.append(Finding("ok", "semantic_files", "match the database"))
+                knowledge = knowledge_finding(config, source, layer.knowledge)
+                if knowledge:
+                    findings.append(knowledge)
     except (DatabaseUnavailable, psycopg.Error) as exc:
         message = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
         findings.append(Finding("refuse", "connection", f"cannot connect: {message}"))
     return findings
+
+
+def knowledge_finding(
+    config: Config, source: DataSourceConfig, entries: tuple[Entry, ...]
+) -> Finding | None:
+    """How the source's knowledge will be searched (ADR 0040). A missing embedding key is a
+    warning, not a refusal: requests still work, with keyword search."""
+    if not config.agent.knowledge or not entries:
+        return None
+    count = f"{len(entries)} entries"
+    if config.agent.knowledge_search == "keyword":
+        return Finding("ok", "knowledge", f"{count}; keyword search")
+    embedding = config.embedding_for(source)
+    if config.embedding is None:
+        why = "no embedding model configured"
+    elif embedding is None:
+        why = "the data policy does not allow the embedding model"
+    elif embedding.api_key_env and not embedding.api_key():
+        return Finding(
+            "warn", "knowledge", f"{count}; keyword search, as {embedding.api_key_env} is not set"
+        )
+    else:
+        return Finding("ok", "knowledge", f"{count}; hybrid search with {embedding.model}")
+    return Finding("ok", "knowledge", f"{count}; keyword search ({why})")
 
 
 def _names(names: list[str]) -> str:

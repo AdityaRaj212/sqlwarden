@@ -50,7 +50,7 @@ error text to 300 characters.
 """
 
 import re
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlwarden.answer import (
     Answer,
@@ -61,7 +61,7 @@ from sqlwarden.answer import (
     check_source_allowed,
 )
 from sqlwarden.audit import AuditLog, EventRecord, RequestRecord
-from sqlwarden.config import AgentSettings, Config, ModelConfig
+from sqlwarden.config import AgentSettings, Config, DataSourceConfig, ModelConfig
 from sqlwarden.context import (
     Context,
     ContextTooLarge,
@@ -70,6 +70,9 @@ from sqlwarden.context import (
     build_link_context,
     render,
 )
+from sqlwarden.embeddings import EmbeddingError
+from sqlwarden.hybrid import rank_by_meaning, vectors_path
+from sqlwarden.knowledge import Entry, KeywordIndex, rrf
 from sqlwarden.linker import link
 from sqlwarden.prompt import extract_sql
 from sqlwarden.router import RequestLimitReached, RetryOf, Router
@@ -131,9 +134,10 @@ def answer(
     linking: Linking | None = None
     feedback: Feedback | None = None
     widened_at: int | None = None
+    found, fallback = _find_knowledge(config, source, layer, question, settings, audit, request_id)
     try:
         if settings.linking:
-            link_prompt = render(build_link_context(layer, question, evidence))
+            link_prompt = render(build_link_context(layer, question, evidence, found))
             completion, call, step_id = route.call(lambda _: link_prompt, "link")
             calls.append(call)
             result = link(completion.text, layer)
@@ -169,7 +173,7 @@ def answer(
                         semantic=settings.semantic, feedback=repair,
                         budget_chars=budget_chars(model),
                         rules=settings.rules, examples=settings.examples,
-                        values=settings.values,
+                        values=settings.values, knowledge=found,
                     )  # fmt: skip
                     out.append(context)
                     return render(context)
@@ -223,7 +227,57 @@ def answer(
         stop_detail=stop_detail,
         route=tuple(route.events),
         retry_of=retry_of,
+        knowledge=tuple(e.heading for e in found),
+        knowledge_fallback=fallback,
     )
+
+
+def _find_knowledge(
+    config: Config,
+    source: DataSourceConfig,
+    layer: SemanticLayer,
+    question: str,
+    settings: AgentSettings,
+    audit: AuditLog,
+    request_id: UUID,
+) -> tuple[tuple[Entry, ...], str | None]:
+    """Search the source's knowledge once per request (ADR 0032, 0040).
+
+    Nothing happens, and nothing is recorded, when the setting is off or the source has no
+    knowledge file: the prompts are then exactly version 1's. Hybrid search merges the
+    keyword ranking with a ranking by meaning; when no embedding model is allowed for the
+    source (S21), or the call fails, it is keyword search alone, and the audit event says
+    why. Returns the entries and, if an embedding call failed, the reason.
+    """
+    if not settings.knowledge or not layer.knowledge:
+        return (), None
+    ranking = KeywordIndex(layer.knowledge).ranking(question)
+    method, why, failed = "keyword", None, None
+    if settings.knowledge_search == "hybrid":
+        embedding = config.embedding_for(source)
+        if config.embedding is None:
+            why = "no embedding model configured"
+        elif embedding is None:
+            why = "the data policy does not allow the embedding model"
+        else:
+            path = vectors_path(config.semantic_dir, source.name)
+            try:
+                meaning = rank_by_meaning(embedding, path, layer.knowledge, question)
+            except EmbeddingError as exc:
+                why = failed = str(exc)
+            else:
+                ranking, method = rrf(ranking, meaning), "hybrid"
+    found = tuple(layer.knowledge[i] for i in ranking[: settings.knowledge_entries])
+    parts = [f"method: {method}" + (f" ({why})" if why else "")]
+    if found:
+        parts.append("entries: " + "; ".join(e.heading for e in found))
+    audit.write(
+        EventRecord(
+            request_id, uuid4(), attempt=0, stage="knowledge",
+            decision="found" if found else "none", detail="; ".join(parts),
+        )
+    )  # fmt: skip
+    return found, failed
 
 
 def _problem(attempt: Attempt, layer: SemanticLayer) -> str:

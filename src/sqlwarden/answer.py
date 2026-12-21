@@ -98,6 +98,9 @@ class Answer:
     stop_detail: str | None = None
     route: tuple[RouteNote, ...] = ()  # skips, retries, moves and escalations (design 5.3)
     retry_of: UUID | None = None  # the request this user retry repeats (ADR 0029)
+    knowledge: tuple[str, ...] = ()  # headings of the knowledge entries found (ADR 0032)
+    # Why hybrid search fell back to keywords, if an embedding call failed (ADR 0040)
+    knowledge_fallback: str | None = None
 
     @property
     def final(self) -> Attempt | None:

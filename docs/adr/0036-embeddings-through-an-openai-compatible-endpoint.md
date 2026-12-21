@@ -1,6 +1,6 @@
 # 0036. Embeddings come from Gemini, through an OpenAI-compatible endpoint
 
-- Status: Accepted (2026-12-18). Supersedes [0032](0032-business-knowledge-by-search-over-files.md) for the embedding model; the rest of 0032 stays
+- Status: Accepted (2026-12-18). Supersedes [0032](0032-business-knowledge-by-search-over-files.md) for the embedding model; the rest of 0032 stays. Superseded by [0039](0039-gemini-embedding-001-for-the-search-test.md) for the model
 - Date: 2026-12-18
 
 ## Context

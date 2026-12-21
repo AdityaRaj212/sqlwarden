@@ -253,3 +253,18 @@ def config_without_a_database() -> Any:
             "audit": {"dsn_env": "UNUSED"},
         }
     )
+
+
+@pytest.mark.db
+def test_the_answer_lists_the_knowledge_entries_used(config_path: Path) -> None:
+    (config_path.parent / "semantic" / "test.knowledge.md").write_text(
+        "## Fruit name\nThe name column holds a fruit.\n"
+    )
+    with config_path.open("a") as f:
+        f.write("agent:\n  knowledge: true\n")
+    result = call(
+        server(config_path, LINK, NAMES),
+        "ask_database",
+        {"name": "test", "question": "Which fruit names are there?"},
+    )
+    assert result.structured_content["knowledge"] == ["Fruit name"]

@@ -55,6 +55,22 @@ class ModelConfig(_Strict):
         return os.environ.get(self.api_key_env) if self.api_key_env else None
 
 
+class EmbeddingConfig(_Strict):
+    """The embedding model of hybrid knowledge search (ADR 0040): an OpenAI-compatible
+    `/embeddings` endpoint. It sees questions and knowledge entries, so `data_use` puts
+    it under each source's data policy, like a chat model (S21)."""
+
+    base_url: str
+    model: str
+    data_use: Literal["may_train", "no_training", "local"]
+    api_key_env: str | None = None  # None for a local server
+    # Short: on a timeout the request goes on with keyword search.
+    timeout_seconds: float = Field(10.0, gt=0)
+
+    def api_key(self) -> str | None:
+        return os.environ.get(self.api_key_env) if self.api_key_env else None
+
+
 class Limits(_Strict):
     """Per-source execution limits (ADR 0008).
 
@@ -146,6 +162,15 @@ class AgentSettings(_Strict):
     values: bool = False  # stored values matching the question's words (ADR 0019)
     rules: bool = False  # five PostgreSQL rules in the prompt (ADR 0021)
     examples: bool = False  # three worked examples on the fixture schema (ADR 0021, 0022)
+    # Search <source>.knowledge.md for each question and show what is found (ADR 0032).
+    # On by the owner's decision (ADR 0040): on BIRD it made no measurable difference
+    # (verification), but writing the file is the opt-in. No file, no change.
+    knowledge: bool = True
+    # hybrid: keyword and embedding rankings merged (ADR 0040); it falls back to keyword
+    # search when no embedding model is allowed for the source or the call fails.
+    knowledge_search: Literal["keyword", "hybrid"] = "hybrid"
+    # At most this many entries: 5, chosen by the M10 search test (ADR 0032, verification).
+    knowledge_entries: int = Field(5, ge=1, le=10)
 
 
 class RoutingSettings(_Strict):
@@ -171,6 +196,7 @@ class Config(_Strict):
     audit: AuditConfig = AuditConfig()
     agent: AgentSettings = AgentSettings()
     routing: RoutingSettings = RoutingSettings()
+    embedding: EmbeddingConfig | None = None  # hybrid knowledge search (ADR 0040)
     # Where <source>.generated.yaml and <source>.overrides.yaml are; relative paths are
     # relative to the configuration file.
     semantic_dir: Path = Path("semantic")
@@ -212,9 +238,19 @@ class Config(_Strict):
         `may_train` needs `data_policy: public` or the explicit `allow_may_train` opt-in.
         The router uses only this list, so fallback cannot reach a blocked model (S14).
         """
-        may_train = source.data_policy == "public" or source.allow_may_train
         chain = [self.model(model_id) for model_id in self.chain]
-        return tuple(m for m in chain if may_train or m.data_use != "may_train")
+        return tuple(m for m in chain if self._allows(source, m.data_use))
+
+    def embedding_for(self, source: DataSourceConfig) -> EmbeddingConfig | None:
+        """The embedding model, if there is one and the source's policy allows it (S21):
+        the same rule as for the chat chain. None means keyword search only."""
+        embedding = self.embedding
+        return embedding if embedding and self._allows(source, embedding.data_use) else None
+
+    @staticmethod
+    def _allows(source: DataSourceConfig, data_use: str) -> bool:
+        may_train = source.data_policy == "public" or source.allow_may_train
+        return may_train or data_use != "may_train"
 
     def model(self, model_id: str) -> ModelConfig:
         return next(m for m in self.models if m.id == model_id)

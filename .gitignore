@@ -64,3 +64,6 @@ htmlcov/
 # Deployment files with secrets or data (deploy/compose.yaml; .env is covered above)
 /deploy/sources.env
 /deploy/semantic/
+
+# Cached embeddings of knowledge entries (ADR 0040): rebuilt on demand
+*.knowledge.vectors.json

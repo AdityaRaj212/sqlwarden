@@ -78,6 +78,36 @@ docker compose -f deploy/compose.yaml run --rm sqlwarden init bookshop
 
 This reads the catalog with the read-only role. It writes `deploy/semantic/bookshop.generated.yaml` (tables, columns, keys and sampled values) and a `bookshop.overrides.yaml` starter. It also lists the sampled columns: check that none of them holds data that must not reach a model. Add such columns to `exclude_columns` and run `init` again. Descriptions and glossary entries go in the overrides file. `init` never overwrites the overrides file.
 
+### Business knowledge (optional)
+
+Some questions need definitions the schema can't show, such as what counts as an "active customer". You can write them in `deploy/semantic/bookshop.knowledge.md`:
+
+```markdown
+# Bookshop definitions
+
+## Active customer
+A customer with at least one order in the last 90 days.
+
+## Net revenue
+Order total minus refunds, in euros. Shipping is not included.
+```
+
+- Each `## ` heading starts an entry. The text under it is the entry. A `# ` title line is allowed at the top.
+- An entry's heading and text together may be at most 1,000 characters. Headings must be unique.
+- A file that breaks these rules stops the source from loading, with the line number.
+
+For each question, sqlwarden searches the file and shows the model the best matches, at most `agent.knowledge_entries` (5 by default). The model is told the entries are untrusted, like everything else from the files. The answer lists the headings it was shown. The file goes to the model as written, so it must hold nothing that may not reach one.
+
+**How the file is searched.** By default (`agent.knowledge_search: hybrid`), two rankings are merged: one by shared keywords, and one by meaning, from an embedding model set in the `embedding` section of `sqlwarden.yaml`. Meaning catches notes that use other words than the question ("pupils" for "students"). Keyword search is used alone, and the request goes on normally, when:
+
+- there is no `embedding` section, or its key is not set;
+- the source's data policy does not allow the embedding model. The embedding model sees the question and the notes, so the same rule as for chat models applies: a `may_train` model only for a public source, or one with `allow_may_train`;
+- the embedding call fails or takes longer than `timeout_seconds` (10 by default). The answer's `notes` then say so.
+
+`sqlwarden doctor` says which method each source will use. For private data, point the `embedding` section at a local model, for example one served by Ollama, with `data_use: local`. Each note is embedded once and cached in `<source>.knowledge.vectors.json` beside the file; questions are embedded on each request and never written to disk.
+
+**Is it on?** Yes, `agent.knowledge` is on by default, by the project owner's decision ([ADR 0040](adr/0040-knowledge-on-with-hybrid-search.md)). On BIRD's tuning questions it made no measurable difference, with either search method (see [verification](verification.md#runs-a-b-and-c)). It is on because writing the file is itself the choice to use it: a source without a file is unaffected. Your own definitions may help more than BIRD's hints did; check the answers. Set `agent.knowledge: false` to turn it off.
+
 ## 6. Run the safety check
 
 ```sh

@@ -123,6 +123,7 @@ class AskResponse(BaseModel):
     route: list[RouteMove]
     linking: LinkingOut | None
     notes: list[str]
+    knowledge: list[str]  # headings of the knowledge entries given to the model
     retry_of: uuid.UUID | None  # the request this one retried
     retry_token: str  # send to POST /v1/retry to ask again on the next model
 
@@ -306,6 +307,7 @@ def _response(r: Answer, retry_token: str) -> AskResponse:
         if r.linking
         else None,
         notes=notes(r),
+        knowledge=list(r.knowledge),
         retry_of=r.retry_of,
         retry_token=retry_token,
     )

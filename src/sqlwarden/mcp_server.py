@@ -91,6 +91,9 @@ class AskResult(BaseModel):
     failure: Reason | None = Field(description="why the query failed in the database")
     stop: Reason | None = Field(description="why no answer was reached")
     warnings: list[str]
+    knowledge: list[str] = Field(
+        description="headings of the team's knowledge entries given to sqlwarden's model"
+    )
     about_rows: str
 
 
@@ -198,6 +201,7 @@ def _result(r: Answer) -> AskResult:
         failure=Reason(reason=r.failure.kind, detail=r.failure.message) if r.failure else None,
         stop=Reason(reason=r.stop_reason, detail=r.stop_detail) if r.stop_reason else None,
         warnings=warnings,
+        knowledge=list(r.knowledge),
         about_rows=ABOUT_ROWS,
     )
 

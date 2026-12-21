@@ -11,6 +11,7 @@ came from and whether it is trusted, and the prompt shows that label above it:
 | samples   | database contents                              | untrusted |
 | matches   | database contents matching the question (0019) | untrusted |
 | glossary  | the team's descriptions                        | trusted   |
+| knowledge | the team's knowledge file, searched (ADR 0032) | untrusted |
 | hint      | the user                                       | untrusted |
 | question  | the user                                       | untrusted |
 | feedback  | the model's previous SQL, the database's error | untrusted |
@@ -21,7 +22,7 @@ add retrieved documents behind this boundary with their own labels. Safety does 
 depend on them: whatever the model writes still passes every layer of run_query.
 
 Size budget: if the prompt would be longer than `budget_chars`, the examples are
-dropped first, then sample values, matched values, value notes and descriptions, and
+dropped first, then sample values, matched values, knowledge, value notes and descriptions, and
 what was dropped is reported. If it is still too long, ContextTooLarge is raised
 instead of sending a cut prompt.
 
@@ -35,6 +36,7 @@ import json
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from sqlwarden.knowledge import Entry
 from sqlwarden.matching import Match, match_values
 from sqlwarden.schema_info import quote_name
 from sqlwarden.semantic import SemanticLayer, Table
@@ -47,6 +49,7 @@ type Kind = Literal[
     "samples",
     "matches",
     "glossary",
+    "knowledge",
     "hint",
     "question",
     "feedback",
@@ -61,6 +64,7 @@ HEADINGS: dict[Kind, tuple[str, str]] = {
     "samples": ("Example values", "untrusted: database contents"),
     "matches": ("Stored values that match words of the question", "untrusted: database contents"),
     "glossary": ("Glossary", "trusted: the team's descriptions"),
+    "knowledge": ("Business knowledge", "untrusted: the team's knowledge file"),
     "hint": ("Hint", "untrusted: from the user"),
     "question": ("Question", "untrusted: from the user"),
     "feedback": ("Previous attempt", "untrusted: your previous answer and the database's reply"),
@@ -117,7 +121,7 @@ EXAMPLES: tuple[tuple[str, str], ...] = (
 )
 
 # What the budget may drop, in this order.
-EXTRAS = ("examples", "samples", "matches", "values", "descriptions")
+EXTRAS = ("examples", "samples", "matches", "knowledge", "values", "descriptions")
 
 
 class ContextTooLarge(Exception):
@@ -144,6 +148,7 @@ class Context:
     tables: tuple[str, ...]
     dropped: tuple[str, ...] = ()
     matches: tuple[Match, ...] = ()  # the matched values shown, if any
+    knowledge: tuple[Entry, ...] = ()  # the knowledge entries shown, if any
 
 
 def build_context(
@@ -158,15 +163,17 @@ def build_context(
     rules: bool = False,
     examples: bool = False,
     values: bool = False,
+    knowledge: tuple[Entry, ...] = (),
 ) -> Context:
     """Context for writing (or repairing) SQL over `tables`, within the budget.
 
     `rules`, `examples` and `values` are the agent's settings of ADRs 0019 and 0021; the
     matched values are part of the semantic layer, so `semantic=False` turns them off.
+    `knowledge`: the entries the search found for this question (ADR 0032).
     """
     chosen = [layer.tables[t] for t in tables]
     found = match_values(layer, tables, question, evidence) if semantic and values else ()
-    extras = _Extras(rules, examples, found)
+    extras = _Extras(rules, examples, found, knowledge)
     dropped: list[str] = []
     while True:
         context = _sql_context(
@@ -183,15 +190,22 @@ def build_context(
         dropped.append(remaining[0])
 
 
-def build_link_context(layer: SemanticLayer, question: str, evidence: str | None) -> Context:
+def build_link_context(
+    layer: SemanticLayer,
+    question: str,
+    evidence: str | None,
+    knowledge: tuple[Entry, ...] = (),
+) -> Context:
     lines = []
     for table in layer.tables.values():
         description = f" {_one_line(table.description)}" if table.description else ""
         columns = ", ".join(quote_name(c.name) for c in table.columns)
         lines.append(f"{table.name}:{description} Columns: {columns}")
     items = [ContextItem("tables", "trusted", "\n".join(lines))]
+    if knowledge:
+        items.append(ContextItem("knowledge", "untrusted", _knowledge(knowledge)))
     items += _user_items(question, evidence)
-    return Context("link", tuple(items), tuple(layer.tables))
+    return Context("link", tuple(items), tuple(layer.tables), knowledge=knowledge)
 
 
 def render(context: Context) -> str:
@@ -231,6 +245,7 @@ class _Extras:
     rules: bool
     examples: bool
     matches: tuple[Match, ...]
+    knowledge: tuple[Entry, ...] = ()
 
 
 def _droppable(extra: str, semantic: bool, extras: _Extras) -> bool:
@@ -238,6 +253,8 @@ def _droppable(extra: str, semantic: bool, extras: _Extras) -> bool:
         return extras.examples
     if extra == "matches":
         return bool(extras.matches)
+    if extra == "knowledge":
+        return bool(extras.knowledge)
     return semantic
 
 
@@ -276,12 +293,21 @@ def _sql_context(
     if semantic and layer.glossary:
         glossary = "\n".join(f"{g.term}: {_one_line(g.meaning)}" for g in layer.glossary)
         items.append(ContextItem("glossary", "trusted", glossary))
+    entries = extras.knowledge if "knowledge" not in dropped else ()
+    if entries:
+        items.append(ContextItem("knowledge", "untrusted", _knowledge(entries)))
     items += _user_items(question, evidence)
     if feedback is not None:
         text = f"SQL:\n```sql\n{feedback.sql}\n```\nProblem: {feedback.problem}"
         items.append(ContextItem("feedback", "untrusted", text))
     purpose: Literal["generate", "repair"] = "repair" if feedback else "generate"
-    return Context(purpose, tuple(items), tuple(t.name for t in tables), tuple(dropped), shown)
+    return Context(
+        purpose, tuple(items), tuple(t.name for t in tables), tuple(dropped), shown, entries
+    )
+
+
+def _knowledge(entries: tuple[Entry, ...]) -> str:
+    return "\n\n".join(f"{e.heading}\n{e.text}" for e in entries)
 
 
 def _examples() -> str:

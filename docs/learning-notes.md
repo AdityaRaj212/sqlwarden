@@ -571,3 +571,81 @@ Bedrock accepted `reasoning_effort: low` without complaint, but the models wrote
 ### When the evidence disagrees with the plan, change the plan in writing
 
 The requirements said version 2 would move to Bedrock models. The measurements said version 1's chain was more accurate and cheaper. So the owner changed the requirement, and ADR 0038 records the experiment and the reason, instead of the docs quietly drifting.
+
+## M10: Business knowledge search
+
+### RAG is just "find the right notes, then put them in the prompt"
+
+Retrieval-augmented generation sounds big, but here it's three steps: keep the team's definitions in a file, find the few that fit the question, and add them to the prompt as their own section. The model still writes the SQL. The search only decides which notes it sees.
+
+### The knowledge file is simple on purpose
+
+One Markdown file per source, `## ` heading per entry. Anyone can write it and review it in a pull request. Each entry is capped at 1,000 characters and headings must be unique, so a broken file fails loudly with the line number instead of quietly sending a mess to the model. A source without the file sends exactly the prompts it sent in version 1.
+
+### BM25 scores rare shared words highest
+
+BM25 is classic keyword search. A word the question shares with an entry counts for more when few entries contain it (that's the idf part), and long entries don't win just by being long (that's the `b` part). Common words like "the" or "of" are dropped, and a plural `s` is cut so "orders" matches "order". An entry sharing no meaningful word scores zero and is never shown.
+
+### Embeddings match meaning, but they're not automatically better
+
+An embedding turns text into a long list of numbers, so texts with similar meaning end up close together. I compare them with cosine similarity. Embeddings can match "pupils" to "students", which keyword search can't. But BIRD's hints share many exact words with their questions, so keyword search had an easy job here, and it found more of the right hints (89 against 82 of 107).
+
+### Hybrid search merges rankings, it doesn't pick a winner
+
+Reciprocal rank fusion gives each entry 1/(60 + its rank) from each list and adds them up. An entry ranked well by either method rises. It tied keyword search exactly: 89 found each, and the 5 questions only hybrid found were balanced by 5 only keyword found.
+
+### Decide the rule before seeing the result
+
+ADR 0032 wrote the rules before the test ran: pick the smallest k within 2 points of the best, and a challenger must beat keyword search with p < 0.025. Two challengers means two chances of a lucky win, so each gets half the usual 5%. Writing the rule first stops me from choosing the method I like after seeing the numbers.
+
+### Test the search on its own before testing the whole agent
+
+The search test asks a narrow question: is the right hint in the top 5? It runs in seconds and costs nothing in chat tokens. Only after that do runs A, B and C ask the expensive question: does the agent answer more questions correctly with retrieved hints than with none?
+
+### Don't let the answer key leak into the knowledge file
+
+BIRD's hints are tied to questions. If an entry's heading named its question, the search could cheat. So each heading is `Note` plus a hash of the hint, and the entries are shuffled with a fixed seed. Same output every run, no clue about which question it came from.
+
+### Retrieved text is still untrusted text
+
+A knowledge file is written by people, and a person can make a mistake or plant an instruction. So the section is labelled untrusted, like the column descriptions, and a test pushes a hostile entry through the whole pipeline to show every safety layer still applies to the SQL that comes out.
+
+### Free tiers have rules you find by hitting them
+
+`gemini-embedding-2` refused every call on both keys with a billing error, and the free tier allows about 100 texts a minute. The older `gemini-embedding-001` worked, and the cache plus a 65-second wait on HTTP 429 got the test through. Because the model changed from what ADR 0036 said, ADR 0039 records it instead of the code just changing.
+
+### One good run can fool you, so the rule asks for a second look
+
+The first run of C scored 103 against B's 95, and it was tempting to call that a win. The rule said p = 0.185 wasn't enough, so I ran both again. The second time B scored 100 and C 94. Over all four runs, C was ahead on 22 questions and B on 26. The "win" was noise. Two runs of the exact same setup disagreed on 17 to 27 questions out of 150, which is bigger than the gap I almost celebrated.
+
+### A feature that doesn't measurably help stays off, even if I built it
+
+Knowledge search works: it found the right hint for 89 of 107 questions, and on those it did as well as handing the hint over. But the whole agent didn't answer measurably more questions with it. So it ships switched off, the docs say why, and a team with definitions the schema truly can't explain can turn it on. Shipping it on because it was a lot of work would be the sunk-cost mistake.
+
+### Check what the ceiling is before chasing it
+
+Run A, with BIRD's hints handed over directly, didn't measurably beat run B with no hints either. If perfect hints don't help much on this chain, then retrieving them can't help much more. Measuring the ceiling first tells you how much a feature could possibly add.
+
+### Building a feature the measurement didn't pick, honestly
+
+After the runs, the owner chose to turn knowledge on and use hybrid search. That's a fair call, since BIRD is a weak test for business definitions, but it's a choice, not a result. So ADR 0040 says it was the owner's decision against the rule's outcome, the README says it made no measurable difference on BIRD, and the M12 held-out run will measure it on 350 questions.
+
+### A second round needs a stricter threshold
+
+Trying three embedding models means six challengers against keyword search, so six chances of a lucky win. I split the 5% between them (p < 0.0083 each) and wrote that down before running. The best, hybrid with `gemini-embedding-2`, found 96 against 89 hints, with p = 0.065. That's a real-looking lead, but not one the rule accepts.
+
+### Leaderboards aren't your data
+
+Qwen3-Embedding-8B tops public retrieval leaderboards, yet on these notes it did no better than plain keyword search. A leaderboard averages many tasks; my task is short notes that share words with the question. Only my own test could tell me which model suits it.
+
+### The fallback is the safety net
+
+Hybrid search calls an outside service on every question, so I made every failure land softly: no key, a blocked model, a timeout or a bad reply all mean "use keyword search", and the audit log says why. Hybrid can make the knowledge section better, but it can never stop a question from being answered.
+
+### The data policy covers every model, not just the chat model
+
+The embedding model sees the question and the notes, which may be private. So it goes through the same check as the chat chain: a model that may train on inputs is only used for public sources. A test proves a private source never calls it, which is S21.
+
+### Cache what's stable, never what's personal
+
+Each note is embedded once and saved beside the knowledge file, keyed by model and text, so editing a note re-embeds just that note. Questions are embedded fresh each time and never written to disk: they can hold personal details, and the audit log is the only place questions are kept.
