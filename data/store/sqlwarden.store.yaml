@@ -1,0 +1,18 @@
+# The store test set as a sqlwarden data source (ADR 0042). Used by `sqlwarden init` to make
+# its semantic files, and by scripts/evaluate.py --dataset store. No secrets: the DSN comes
+# from STORE_READER_DSN (scripts/store_setup.py prints it).
+models:
+  - id: placeholder
+    provider: ollama
+    model: none
+    data_use: local
+chain: [placeholder]
+semantic_dir: semantic
+data_sources:
+  - name: store
+    dsn_env: STORE_READER_DSN
+    schema: public
+    tables: [categories, customers, sellers, products, orders, order_items, payments, shipments, reviews]
+    data_policy: public
+audit:
+  dsn_env: SQLWARDEN_AUDIT_DSN

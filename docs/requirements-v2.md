@@ -55,6 +55,7 @@ flowchart TD
 | F26 | **Every addition can be switched off** and is measured on its own. [ADR 0018](adr/0018-comparing-evaluation-runs.md)'s rule decides the default: no measured gain means off. |
 | F27 | **Audit.** The log records what was retrieved, the reviewer's verdict and whether it saw rows, and whether the request came through MCP. |
 | F33 | **The reviewer chosen per question.** *Added by the owner on 2026-12-22.* The person asking may switch the reviewer on or off for one question, on the page, in the API and on the command line; the configuration gives the default. MCP requests use the default. The choice cannot name a model or get round the data policy, the rows setting or the limits ([ADR 0041](adr/0041-the-reviewer-chosen-per-question.md)). |
+| F34 | **A store test set of our own.** *Added by the owner on 2026-12-22.* About 100 questions on a small, generated online store, written without hints and not tuned to sqlwarden, reviewed by the owner and frozen before any run. Version 1's setup, version 2's default and version 2 with the reviewer are each run once on it ([ADR 0042](adr/0042-a-store-test-set-of-our-own.md)). |
 | F32 | **Models on Amazon Bedrock, measured.** Bedrock models are measured on the tuning questions against version 1's models. *Changed by the owner on 2026-12-20:* version 1's chain was more accurate, so it stays the default, and Bedrock models stay available in configuration ([ADR 0038](adr/0038-version-1s-chain-stays-the-default.md)). |
 
 All are Must.

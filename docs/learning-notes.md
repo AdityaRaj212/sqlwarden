@@ -695,3 +695,21 @@ The reviewer is built, tested and documented, and ships switched off, because th
 ### One switch a request may flip, and why it's safe
 
 Until now a request could carry only a source, a question and a hint, because the question can be hostile. Letting the person choose the reviewer per question breaks that rule a little, so I checked what the switch can reach. It can only add one model call: the reviewer model is still the configured one, the data policy can still rule it out, rows still follow `review_rows`, and the limits still count it. Asking for a reviewer that isn't configured is an error, not a silent no-op, because the person asked for something that can't happen. MCP doesn't get the switch: an assistant shouldn't decide by itself to make a request slower and costlier.
+
+## M11b: Store test set
+
+### Why a second test set
+
+Every v2 feature scored "no measurable difference" on BIRD, and BIRD is a poor judge of exactly these features: v1 is already handed the hint, there are no business terms, and the answer key is noisy. So we built a small store of our own: 9 tables, 100 questions, 15 of them using company terms like GMV or "dormant seller" that only the knowledge file explains.
+
+### How to keep your own test set honest
+
+The danger with a test set you write yourself is writing it to suit your system. The guards: the questions are written as a user would ask them, the semantic files come from plain `sqlwarden init`, the owner reviews everything, and then a checksum freezes it. The harness refuses to run on anything else, and nothing in v2 may be changed because of its results. It's the same idea as the held-out questions: you only get to look once.
+
+### Exact scoring means precise questions
+
+The scorer compares rows exactly, so "average rating" could be 3.5166 or 3.52 and be marked wrong for rounding alone. Each question says what to return, in which order and to what precision. That's not tuning; it's removing ambiguity that has nothing to do with SQL skill.
+
+### What the store set showed that BIRD couldn't
+
+On the 15 questions that use a company term, knowledge took the agent from 4 right to 11. That's the feature working, and BIRD could never show it because v1 already got the hint. But the overall score barely moved (88 to 91, not measurable), because the search always shows 5 entries, even irrelevant ones, and the model obeyed them: "fiscal year" turned "2024 to 2025" into fiscal years. The reviewer made it worse: all 13 of its rejections were of right answers, mostly for not applying a definition the question never used. Lesson: retrieval needs a way to say "nothing relevant", not just "the top 5".

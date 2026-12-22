@@ -1,6 +1,6 @@
 # Version 2 build plan
 
-Status: **approved, Phase 2** (2026-12-18), together with [design-v2.md](design-v2.md) and ADRs 0031 to 0035. M9, M10 and M11 are built; M12 is not.
+Status: **approved, Phase 2** (2026-12-18), together with [design-v2.md](design-v2.md) and ADRs 0031 to 0035. M9, M10, M11 and M11b are built; M12 is not.
 
 The [rules for every milestone](plan.md#rules-for-every-milestone) of version 1 still apply. Milestone numbers continue from it.
 
@@ -84,6 +84,32 @@ M9 gives something to use on its own: an assistant asking sqlwarden a question. 
 - Wrong answers caught and right answers spoiled are both published.
 
 **Test plan:** a fake reviewer that accepts, rejects, returns nonsense, times out and reaches the limits (S26, S30); hostile text in a stored value (S25, S32).
+
+**New dependency:** none.
+
+## M11b: Store test set
+
+**Status: done** (2026-12-22). Frozen and run; results in [verification](verification.md#m11b-store-test-set).
+
+Added on 2026-12-22 by the owner (F34, [ADR 0042](adr/0042-a-store-test-set-of-our-own.md)).
+
+**Goal:** a second test, on data no part of sqlwarden was developed on.
+
+**Tasks**
+1. `scripts/store_setup.py`: the generated store (9 tables, fixed seed), loaded as database `store` with the read-only role `store_reader`.
+2. Semantic files from `sqlwarden init`, unedited.
+3. About 100 questions with gold SQL, and a knowledge file for the business terms they use.
+4. A check that every gold query runs, repeats and returns rows.
+5. `evaluate.py --dataset store`, which refuses a set whose checksum is not the frozen one.
+6. The owner reviews the questions; then the set is frozen.
+7. Three runs: version 1's setup, version 2's default, version 2 with the reviewer.
+
+**Acceptance criteria**
+- The same seed gives the same rows, checked by a test.
+- Every gold query passes the check.
+- The freeze is recorded before the first run, and the published results link to their run files.
+
+**Test plan:** the generator's determinism and shape; the freeze check; the gold check on the loaded database.
 
 **New dependency:** none.
 

@@ -1,5 +1,6 @@
 """The evaluation runs BIRD on the served configuration's models and settings (M5, ADR 0040)."""
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -15,7 +16,15 @@ from sqlwarden.config import (
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from evaluate import chain_bird_config, harness_identity  # noqa: E402
+from evaluate import (  # noqa: E402
+    STORE_KNOWLEDGE,
+    STORE_QUESTIONS,
+    chain_bird_config,
+    harness_identity,
+    store_problem,
+)
+
+from sqlwarden.evaluation.store_set import set_digest  # noqa: E402
 
 MODEL = ModelConfig(id="m", provider="ollama", model="m", data_use="local")
 SOURCE = DataSourceConfig.model_validate(
@@ -47,3 +56,27 @@ def test_the_reviewer_comes_with_the_chain_and_is_in_the_identity(tmp_path: Path
     assert identity["review"] == {"model": "r"}
     assert [m["id"] for m in identity["models"]] == ["m", "r"]
     assert identity["agent_settings"]["review"] is True
+
+
+def store_args(**changes: object) -> argparse.Namespace:
+    values: dict[str, object] = {
+        "chain": Path("c.yaml"), "run_id": "r", "held_out": False,
+        "questions": None, "ablation": "none", "hints": "none",
+    }  # fmt: skip
+    return argparse.Namespace(**(values | changes))
+
+
+def test_a_store_run_needs_the_served_agent_and_the_whole_set(tmp_path: Path) -> None:
+    frozen = tmp_path / "FROZEN"
+    assert "needs --chain" in str(store_problem(store_args(chain=None), frozen))
+    assert "every question" in str(store_problem(store_args(questions="1,2"), frozen))
+    assert "every question" in str(store_problem(store_args(held_out=True), frozen))
+    assert "no hints" in str(store_problem(store_args(hints="handed"), frozen))
+
+
+def test_a_store_run_needs_the_frozen_set(tmp_path: Path) -> None:
+    frozen = tmp_path / "FROZEN"
+    assert "not frozen" in str(store_problem(store_args(), frozen))
+    frozen.write_text(set_digest(STORE_QUESTIONS, STORE_KNOWLEDGE) + "\n")
+    assert store_problem(store_args(), frozen) is None
+    assert store_problem(store_args(hints="retrieved"), frozen) is None

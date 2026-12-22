@@ -1,6 +1,6 @@
 # 0041. The reviewer is chosen per question
 
-- Status: Proposed
+- Status: Accepted (2026-12-22)
 - Date: 2026-12-22
 
 ## Context

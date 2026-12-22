@@ -81,6 +81,8 @@ from sqlwarden.evaluation.runner import (
     with_hints,
 )
 from sqlwarden.evaluation.scorer import GOLD_LIMITS, PREDICTION_LIMITS
+from sqlwarden.evaluation.store_data import SEED as STORE_SEED
+from sqlwarden.evaluation.store_set import frozen_problem, load_store_questions, set_digest
 from sqlwarden.evaluation.summary import summarize
 from sqlwarden.executor import DatabaseUnavailable, connect
 from sqlwarden.knowledge import knowledge_path
@@ -105,6 +107,11 @@ SEMANTIC_DIR = DATA / "semantic"
 SPLIT = ROOT / "data" / "splits" / "bird_mini_dev_postgresql.json"
 SOURCE = ROOT / "src" / "sqlwarden"
 RUNS = ROOT / "runs" / "m4b"
+STORE = ROOT / "data" / "store"
+STORE_CONFIG = STORE / "sqlwarden.store.yaml"  # the source; its semantic files are init's
+STORE_QUESTIONS = STORE / "questions.yaml"
+STORE_KNOWLEDGE = STORE / "semantic" / "store.knowledge.md"
+STORE_FROZEN = STORE / "FROZEN"
 
 # The pinned evaluation model (docs/verification.md, "Local model"). The output limit is
 # raised from 1,024: in M0 one reply reached 1,008 tokens. The context is 16,384 tokens
@@ -340,8 +347,26 @@ def progress(total: int, already: int) -> Any:
     return report
 
 
+def store_problem(args: argparse.Namespace, frozen: Path = STORE_FROZEN) -> str | None:
+    """Why a store run (ADR 0042) may not start: the set is a test set only, run whole, on
+    the served agent, and only once frozen."""
+    if not (args.chain and args.run_id):
+        return "--dataset store runs the served agent: it needs --chain and --run-id"
+    if args.held_out or args.questions or args.ablation != "none":
+        return "--dataset store runs every question once: no --held-out, --questions or --ablation"
+    if args.hints == "handed":
+        return "--dataset store has no hints: use --hints none (knowledge off) or retrieved"
+    return frozen_problem(STORE_QUESTIONS, STORE_KNOWLEDGE, frozen)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--dataset",
+        choices=("bird", "store"),
+        default="bird",
+        help="store: the frozen store test set (ADR 0042), every question, with --chain",
+    )
     parser.add_argument("--harness", choices=("baseline", "agent"), required=True)
     parser.add_argument("--ablation", choices=tuple(ABLATIONS), default="none")
     parser.add_argument("--chain", type=Path, help="a sqlwarden YAML file: run its chain")
@@ -368,6 +393,8 @@ def main() -> None:
         "--runs-dir", type=Path, help=f"where the run goes; default {RUNS.relative_to(ROOT)}"
     )
     args = parser.parse_args()
+    if args.dataset == "store" and (problem := store_problem(args)):
+        sys.exit(problem)
     if args.stop_on_refusal and not args.chain:
         sys.exit("--stop-on-refusal applies to --chain only")
     stop_on_refusal = args.stop_on_refusal or args.held_out
@@ -387,15 +414,20 @@ def main() -> None:
     if args.chain and not args.run_id:
         run_id = "chain-tuning"
 
-    split = json.loads(SPLIT.read_text())
-    tuning = sorted(split["tuning"])
-    ids = sorted(split["held_out"]) if args.held_out else tuning
-    if args.questions:
-        ids = sorted({int(x) for x in args.questions.split(",")})
-        if not set(ids) <= set(tuning):
-            sys.exit(f"not tuning questions: {sorted(set(ids) - set(tuning))}")
-    questions = load_questions(QUESTIONS, ids)
-    config = bird_config(bird_tables())
+    if args.dataset == "store":
+        questions = load_store_questions(STORE_QUESTIONS)
+        ids = [q.question_id for q in questions]
+        config = load_config(STORE_CONFIG)
+    else:
+        split = json.loads(SPLIT.read_text())
+        tuning = sorted(split["tuning"])
+        ids = sorted(split["held_out"]) if args.held_out else tuning
+        if args.questions:
+            ids = sorted({int(x) for x in args.questions.split(",")})
+            if not set(ids) <= set(tuning):
+                sys.exit(f"not tuning questions: {sorted(set(ids) - set(tuning))}")
+        questions = load_questions(QUESTIONS, ids)
+        config = bird_config(bird_tables())
     provider = OllamaProvider(MODEL)
     try:
         if args.chain:
@@ -404,7 +436,7 @@ def main() -> None:
                 update={"agent": with_hints(config.agent, args.hints)}
             )  # recorded in the run's identity
             if args.hints == "retrieved" and not any(
-                knowledge_path(SEMANTIC_DIR, s.name).exists() for s in config.data_sources
+                knowledge_path(config.semantic_dir, s.name).exists() for s in config.data_sources
             ):
                 sys.exit("--hints retrieved needs the knowledge files: scripts/bird_knowledge.py")
             model = {"local_models": chain_identity(config)}
@@ -418,7 +450,11 @@ def main() -> None:
     except (ProviderError, SchemaError, ConfigError, DatabaseUnavailable) as exc:
         sys.exit(f"error: {exc}")
 
-    default_dir = ROOT / "runs" / "m7" if args.held_out else RUNS
+    default_dir = RUNS
+    if args.held_out:
+        default_dir = ROOT / "runs" / "m7"
+    elif args.dataset == "store":
+        default_dir = ROOT / "runs" / "m11b"
     run_dir = (args.runs_dir.resolve() if args.runs_dir else default_dir) / run_id
     records_path = run_dir / "records.jsonl"
     session = {
@@ -431,6 +467,13 @@ def main() -> None:
     )
     if args.held_out:
         identity["split"] = "held-out"
+    if args.dataset == "store":
+        identity["split"] = "store"
+        identity["dataset"] = {
+            "name": "store (ADR 0042)",
+            "set_sha256": set_digest(STORE_QUESTIONS, STORE_KNOWLEDGE),
+            "data_seed": STORE_SEED,
+        }
     identity["hints"] = args.hints
     if stop_on_refusal:
         identity["stop_on_refusal"] = True

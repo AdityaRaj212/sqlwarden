@@ -1,0 +1,17 @@
+# Hand-written descriptions for data source store. sqlwarden init never changes this
+# file. Only tables and columns of store.generated.yaml may be named here.
+# Do not write anything here by looking at evaluation answers (design 4.2).
+#
+# tables:
+#   - name: orders
+#     description: One row per customer order.
+#     columns:
+#       - name: status
+#         description: Fulfilment state.
+#         values: shipped, cancelled or returned
+#     foreign_keys:            # relationships the database does not declare
+#       - columns: [customer_id]
+#         references: {table: customers, columns: [id]}
+# glossary:
+#   - term: active customer
+#     meaning: A customer with an order in the period asked about.

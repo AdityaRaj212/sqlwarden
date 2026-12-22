@@ -1988,3 +1988,56 @@ What the reviewer did, judged on the first answer it reviewed:
 $1.56 of AWS credit at the prices recorded in M9. The chain cost about $0.44 on OpenRouter. The
 mean time per question rose from 20.5 s to 49.6 s, and the slowest 5% from 62 s to 116 s; each
 review took 29 s on average.
+
+## M11b: Store test set
+
+A second test set, on data no part of sqlwarden was developed on ([ADR 0042](adr/0042-a-store-test-set-of-our-own.md)).
+
+### The data and the questions
+
+- **Data:** `scripts/store_setup.py` generates a fictional online store from seed 20261222 (`sqlwarden.evaluation.store_data`) and loads it as database `store`, owned by a role that cannot log in, with the read-only role `store_reader`. 9 tables: 36 categories, 2,000 customers, 150 sellers, 1,200 products, 20,000 orders (2023 to 2025), 33,593 order lines, 21,508 payments, 18,569 shipments and 8,598 reviews. `tests/test_store_data.py` pins the rows' SHA-256 (`fc1a1839…`) and checks that references point at rows, dates follow each other, payments add up to their orders and statuses agree with payments and shipments.
+- **Semantic files:** made by `sqlwarden init store` from the catalog and its comments, not edited (`data/store/semantic/`). `sqlwarden doctor store` passes.
+- **Questions:** 100 in `data/store/questions.yaml`: 20 lookups, 20 aggregates, 25 joins, 20 harder questions (time windows, rankings, ratios, window functions) and 15 that use a business term defined in `data/store/semantic/store.knowledge.md` (14 definitions). 25 simple, 49 moderate, 26 challenging. No hints.
+- **Gold check** (`scripts/store_check_gold.py`, 2026-12-22): every gold query runs within the gold limits, returns rows, contains no all-NULL row and returns the same rows twice. For the 12 top-N questions, and for question 68's winner in each category, the rows on either side of the cut-off differ in the ranked value (closest: 248 against 247 units), so no tie decides the answer. While writing, three questions were changed because their first gold answers were empty or 0 (35, 84, 95). That happened before any sqlwarden run.
+
+### Freeze
+
+The owner reviewed the questions and the definitions and froze the set on 2026-12-22 (`data/store/FROZEN`, SHA-256 `9c381377…`). The gold check passed again on the frozen files before the first run.
+
+### Runs
+
+Run on 2026-12-22 with `scripts/evaluate.py --dataset store --stop-on-refusal` (results in `runs/m11b/`). All three use run D's chain, limits and embedding model; they differ only in knowledge and the reviewer.
+
+| Run | Setup | Correct of 100 |
+|---|---|---|
+| 1 | Version 1's setup: knowledge off, no reviewer | 88 |
+| 2 | Version 2's default: knowledge on, hybrid search | 91 |
+| 3 | Version 2 with the reviewer (Kimi K2.5) | 92 |
+
+`scripts/compare_runs.py`, the two comparisons ADR 0042 defines:
+
+| Comparison | Only the first right | Only the second right | p | Verdict |
+|---|---|---|---|---|
+| Knowledge: run 1, run 2 | 5 | 8 | 0.58 | no measurable difference |
+| Reviewer: run 2, run 3 | 3 | 4 | 1.0 | no measurable difference |
+
+Neither pair differs by more than 3, so ADR 0026's rule takes no second look. **By the rules, neither addition is measured as better overall.**
+
+**By kind of question.** Each question's kind was fixed in the frozen file before the runs; this breakdown is reported, but it is not the decision rule.
+
+| Kind | Questions | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|---|
+| Lookup | 20 | 20 | 20 | 20 |
+| Aggregate | 20 | 19 | 19 | 19 |
+| Join | 25 | 25 | 25 | 25 |
+| Advanced | 20 | 20 | 16 | 16 |
+| Business term | 15 | 4 | 11 | 12 |
+
+- **Knowledge helps where a definition is needed.** On the 15 business-term questions, run 2 was right on 7 that run 1 missed, and run 1 on none that run 2 missed (exact McNemar on this subset, p = 0.016).
+- **Knowledge hurts where it is not needed.** Hybrid search always shows 5 entries: the keyword ranking keeps only entries that share a word with the question, but the ranking by meaning ranks every entry, and fusion keeps both, so it can never return "nothing relevant". Common words ("order", "customer", a year) also put unrelated entries in the keyword ranking. The model then applied entries the question did not ask for: in questions 67 and 75 "Fiscal year" turned calendar years into fiscal years. On the 85 other questions, run 1 was right on 5 that run 2 missed, run 2 on 1 (p = 0.22).
+- **Two of those 5 questions are partly the set's fault.** Reading the answers showed that question 71 ("how many customers placed orders in each of the three years") can be read as one count per year, which run 2 returned, on fiscal years; and question 85 ("orders that were delivered") can mean status `delivered`, which leaves out delivered orders later returned; run 2 read it that way after seeing definitions that use the status. The set is frozen, so both stay as written, and the ambiguity is reported here. Question 35 wrote the same intent in a form that returns one row per product: run-to-run variation.
+- **The reviewer did harm here.** It rejected 13 first answers, every one of them right. 10 of its reasons applied a definition the question did not use: 7 wanted cancelled orders left out, 3 wanted a fiscal year where the question said a calendar year. 2 objected to the session time zone, which is UTC, and 1 to a payment filter the question did not ask for. Wrong answers caught: 0. Right answers spoiled: 3 (questions 71, 91, 98). Run 3's one extra correct answer comes from questions the reviewer accepted, so it is run-to-run variation.
+
+**Cost.** OpenRouter: about $0.27 for all three runs. The reviewer's 103 calls: about $0.72 of AWS credit at the prices recorded in M9.
+
+**What it means.** The knowledge file works as intended when a question uses a defined term, which BIRD could not show. But showing the top 5 entries to every question leaks definitions into questions that do not use them, for both the writer and the reviewer. ADR 0042 rules out changing version 2 because of these results; a fix (for example, showing an entry only when the question uses its term) would need its own ADR and a fresh test set.

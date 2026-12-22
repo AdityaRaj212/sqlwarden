@@ -1,0 +1,955 @@
+# The store test set (ADR 0042): 100 questions with gold SQL, for database `store`.
+#
+# Written as a business user would ask, without hints. Each question says what it wants
+# back, in which column order and to what precision, because the scorer compares results
+# exactly: same rows (order ignored), same columns in the same order, same values.
+# `kind` is lookup, aggregate, join, advanced or business (uses a term defined in
+# semantic/store.knowledge.md). All dates and times are UTC.
+#
+# Frozen after the owner's review: scripts/evaluate.py --dataset store checks this file's
+# SHA-256 against data/store/FROZEN and refuses to run on anything else.
+
+- id: 1
+  difficulty: simple
+  kind: lookup
+  question: How many customers does the store have?
+  sql: SELECT COUNT(*) FROM customers
+
+- id: 2
+  difficulty: simple
+  kind: lookup
+  question: How many customers from India?
+  sql: SELECT COUNT(*) FROM customers WHERE country = 'India'
+
+- id: 3
+  difficulty: simple
+  kind: lookup
+  question: How many customers signed up in 2024?
+  sql: |
+    SELECT COUNT(*) FROM customers
+    WHERE signup_date >= DATE '2024-01-01' AND signup_date < DATE '2025-01-01'
+
+- id: 4
+  difficulty: simple
+  kind: lookup
+  question: How many customers have a plus membership?
+  sql: SELECT COUNT(*) FROM customers WHERE membership = 'plus'
+
+- id: 5
+  difficulty: simple
+  kind: lookup
+  question: How many customers have no city on record?
+  sql: SELECT COUNT(*) FROM customers WHERE city IS NULL
+
+- id: 6
+  difficulty: simple
+  kind: lookup
+  question: List the names of the top-level product categories.
+  sql: SELECT name FROM categories WHERE parent_id IS NULL
+
+- id: 7
+  difficulty: simple
+  kind: lookup
+  question: How many products are no longer sold?
+  sql: SELECT COUNT(*) FROM products WHERE NOT is_active
+
+- id: 8
+  difficulty: simple
+  kind: lookup
+  question: What is the highest list price of any product?
+  sql: SELECT MAX(list_price) FROM products
+
+- id: 9
+  difficulty: simple
+  kind: lookup
+  question: Show the name and list price of the 5 most expensive products, by list price.
+  sql: |
+    SELECT name, list_price FROM products
+    ORDER BY list_price DESC, product_id
+    LIMIT 5
+
+- id: 10
+  difficulty: simple
+  kind: lookup
+  question: How many products have no brand?
+  sql: SELECT COUNT(*) FROM products WHERE brand IS NULL
+
+- id: 11
+  difficulty: simple
+  kind: lookup
+  question: How many orders were cancelled?
+  sql: SELECT COUNT(*) FROM orders WHERE status = 'cancelled'
+
+- id: 12
+  difficulty: simple
+  kind: lookup
+  question: How many orders used the coupon code BLACKFRIDAY?
+  sql: SELECT COUNT(*) FROM orders WHERE coupon_code = 'BLACKFRIDAY'
+
+- id: 13
+  difficulty: simple
+  kind: lookup
+  question: How many orders were placed in March 2025?
+  sql: |
+    SELECT COUNT(*) FROM orders
+    WHERE ordered_at >= TIMESTAMPTZ '2025-03-01 00:00+00'
+      AND ordered_at < TIMESTAMPTZ '2025-04-01 00:00+00'
+
+- id: 14
+  difficulty: simple
+  kind: lookup
+  question: How many sellers have no rating yet?
+  sql: SELECT COUNT(*) FROM sellers WHERE rating IS NULL
+
+- id: 15
+  difficulty: simple
+  kind: lookup
+  question: List the names of sellers based in Germany with a rating of 4.8 or higher.
+  sql: SELECT name FROM sellers WHERE country = 'Germany' AND rating >= 4.8
+
+- id: 16
+  difficulty: simple
+  kind: lookup
+  question: How many shipments are still in transit, with no delivery recorded?
+  sql: SELECT COUNT(*) FROM shipments WHERE delivered_at IS NULL
+
+- id: 17
+  difficulty: simple
+  kind: lookup
+  question: How many payments failed?
+  sql: SELECT COUNT(*) FROM payments WHERE status = 'failed'
+
+- id: 18
+  difficulty: simple
+  kind: lookup
+  question: How many reviews gave 1 star?
+  sql: SELECT COUNT(*) FROM reviews WHERE rating = 1
+
+- id: 19
+  difficulty: simple
+  kind: lookup
+  question: How many reviews are not from a verified purchase?
+  sql: SELECT COUNT(*) FROM reviews WHERE NOT verified_purchase
+
+- id: 20
+  difficulty: simple
+  kind: lookup
+  question: What was the date of the earliest order?
+  sql: SELECT MIN(ordered_at)::date FROM orders
+
+- id: 21
+  difficulty: simple
+  kind: aggregate
+  question: How many customers are there in each country? Show the country and the number of customers.
+  sql: SELECT country, COUNT(*) FROM customers GROUP BY country
+
+- id: 22
+  difficulty: simple
+  kind: aggregate
+  question: How many orders are there of each status? Show the status and the number of orders.
+  sql: SELECT status, COUNT(*) FROM orders GROUP BY status
+
+- id: 23
+  difficulty: simple
+  kind: aggregate
+  question: How many shipments did each carrier handle? Show the carrier and the number of shipments.
+  sql: SELECT carrier, COUNT(*) FROM shipments GROUP BY carrier
+
+- id: 24
+  difficulty: simple
+  kind: aggregate
+  question: What is the average list price of active products, rounded to 2 decimal places?
+  sql: SELECT ROUND(AVG(list_price), 2) FROM products WHERE is_active
+
+- id: 25
+  difficulty: simple
+  kind: aggregate
+  question: What is the average review rating over all reviews, rounded to 2 decimal places?
+  sql: SELECT ROUND(AVG(rating), 2) FROM reviews
+
+- id: 26
+  difficulty: moderate
+  kind: aggregate
+  question: How many orders were placed in each year? Show the year as a number and the number of orders.
+  sql: |
+    SELECT EXTRACT(YEAR FROM ordered_at)::int, COUNT(*) FROM orders
+    GROUP BY 1
+
+- id: 27
+  difficulty: moderate
+  kind: aggregate
+  question: For each payment method, what is the total amount of captured payments? Show the method and the total.
+  sql: |
+    SELECT method, SUM(amount) FROM payments
+    WHERE status = 'captured'
+    GROUP BY method
+
+- id: 28
+  difficulty: moderate
+  kind: aggregate
+  question: Which month of 2024 had the most orders? Give the month as a number from 1 to 12.
+  sql: |
+    SELECT EXTRACT(MONTH FROM ordered_at)::int FROM orders
+    WHERE ordered_at >= TIMESTAMPTZ '2024-01-01 00:00+00'
+      AND ordered_at < TIMESTAMPTZ '2025-01-01 00:00+00'
+    GROUP BY 1
+    ORDER BY COUNT(*) DESC, 1
+    LIMIT 1
+
+- id: 29
+  difficulty: moderate
+  kind: aggregate
+  question: Which brands have more than 60 products? Show the brand and its number of products.
+  sql: |
+    SELECT brand, COUNT(*) FROM products
+    WHERE brand IS NOT NULL
+    GROUP BY brand
+    HAVING COUNT(*) > 60
+
+- id: 30
+  difficulty: moderate
+  kind: aggregate
+  question: How many orders have more than 3 lines?
+  sql: |
+    SELECT COUNT(*) FROM (
+      SELECT order_id FROM order_items GROUP BY order_id HAVING COUNT(*) > 3
+    ) AS big
+
+- id: 31
+  difficulty: moderate
+  kind: aggregate
+  question: What is the total shipping fee charged on orders placed in 2025?
+  sql: |
+    SELECT SUM(shipping_fee) FROM orders
+    WHERE ordered_at >= TIMESTAMPTZ '2025-01-01 00:00+00'
+      AND ordered_at < TIMESTAMPTZ '2026-01-01 00:00+00'
+
+- id: 32
+  difficulty: moderate
+  kind: aggregate
+  question: What percentage of orders used a coupon? Round to 1 decimal place.
+  sql: SELECT ROUND(100.0 * COUNT(coupon_code) / COUNT(*), 1) FROM orders
+
+- id: 33
+  difficulty: moderate
+  kind: aggregate
+  question: For each star rating from 1 to 5, how many reviews are there? Show the rating and the count.
+  sql: SELECT rating, COUNT(*) FROM reviews GROUP BY rating
+
+- id: 34
+  difficulty: moderate
+  kind: aggregate
+  question: How many customers have never placed an order?
+  sql: |
+    SELECT COUNT(*) FROM customers c
+    WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id)
+
+- id: 35
+  difficulty: moderate
+  kind: aggregate
+  question: How many products appear on fewer than 5 order lines in total?
+  sql: |
+    SELECT COUNT(*) FROM (
+      SELECT p.product_id FROM products p
+      LEFT JOIN order_items i ON i.product_id = p.product_id
+      GROUP BY p.product_id
+      HAVING COUNT(i.order_id) < 5
+    ) AS rare
+
+- id: 36
+  difficulty: moderate
+  kind: aggregate
+  question: What is the largest quantity of a single product on one order line?
+  sql: SELECT MAX(quantity) FROM order_items
+
+- id: 37
+  difficulty: moderate
+  kind: aggregate
+  question: How many order lines had a discount of 50%?
+  sql: SELECT COUNT(*) FROM order_items WHERE discount = 0.50
+
+- id: 38
+  difficulty: moderate
+  kind: aggregate
+  question: How many customers were born before 1970? Customers without a birth year do not count.
+  sql: SELECT COUNT(*) FROM customers WHERE birth_year < 1970
+
+- id: 39
+  difficulty: moderate
+  kind: aggregate
+  question: What is the average seller rating per country, rounded to 2 decimal places? Show the country and the average, leaving out sellers with no rating.
+  sql: |
+    SELECT country, ROUND(AVG(rating), 2) FROM sellers
+    WHERE rating IS NOT NULL
+    GROUP BY country
+
+- id: 40
+  difficulty: moderate
+  kind: aggregate
+  question: How many orders were split across more than one successful payment, meaning more than one payment that did not fail?
+  sql: |
+    SELECT COUNT(*) FROM (
+      SELECT order_id FROM payments WHERE status <> 'failed'
+      GROUP BY order_id HAVING COUNT(*) > 1
+    ) AS split
+
+- id: 41
+  difficulty: moderate
+  kind: join
+  question: How many products are in each top-level category, counting the products of its sub-categories? Show the top-level category name and the number of products.
+  sql: |
+    SELECT t.name, COUNT(*) FROM products p
+    JOIN categories s ON s.category_id = p.category_id
+    JOIN categories t ON t.category_id = s.parent_id
+    GROUP BY t.name
+
+- id: 42
+  difficulty: moderate
+  kind: join
+  question: Which sub-category has the most products? Give its name.
+  sql: |
+    SELECT c.name FROM products p
+    JOIN categories c ON c.category_id = p.category_id
+    GROUP BY c.category_id, c.name
+    ORDER BY COUNT(*) DESC, c.category_id
+    LIMIT 1
+
+- id: 43
+  difficulty: moderate
+  kind: join
+  question: Show the first name, last name and number of orders of the 5 customers with the most orders, counting every order whatever its status.
+  sql: |
+    SELECT c.first_name, c.last_name, COUNT(*) FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    GROUP BY c.customer_id, c.first_name, c.last_name
+    ORDER BY COUNT(*) DESC, c.customer_id
+    LIMIT 5
+
+- id: 44
+  difficulty: moderate
+  kind: join
+  question: How many orders did customers in Canada place in 2024?
+  sql: |
+    SELECT COUNT(*) FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE c.country = 'Canada'
+      AND o.ordered_at >= TIMESTAMPTZ '2024-01-01 00:00+00'
+      AND o.ordered_at < TIMESTAMPTZ '2025-01-01 00:00+00'
+
+- id: 45
+  difficulty: moderate
+  kind: join
+  question: Which seller has the most products listed? Show the seller's name and the number of products.
+  sql: |
+    SELECT s.name, COUNT(*) FROM products p
+    JOIN sellers s ON s.seller_id = p.seller_id
+    GROUP BY s.seller_id, s.name
+    ORDER BY COUNT(*) DESC, s.seller_id
+    LIMIT 1
+
+- id: 46
+  difficulty: moderate
+  kind: join
+  question: How many units of products from the Books category and its sub-categories were ordered in total, over orders that were not cancelled?
+  sql: |
+    SELECT SUM(i.quantity) FROM order_items i
+    JOIN orders o ON o.order_id = i.order_id
+    JOIN products p ON p.product_id = i.product_id
+    JOIN categories s ON s.category_id = p.category_id
+    JOIN categories t ON t.category_id = s.parent_id
+    WHERE t.name = 'Books' AND o.status <> 'cancelled'
+
+- id: 47
+  difficulty: moderate
+  kind: join
+  question: Show the name and average rating of the 5 products with the highest average review rating among products with at least 10 reviews. Round the average to 2 decimal places.
+  sql: |
+    SELECT p.name, ROUND(AVG(r.rating), 2) FROM reviews r
+    JOIN products p ON p.product_id = r.product_id
+    GROUP BY p.product_id, p.name
+    HAVING COUNT(*) >= 10
+    ORDER BY AVG(r.rating) DESC, p.product_id
+    LIMIT 5
+
+- id: 48
+  difficulty: moderate
+  kind: join
+  question: What is the average review rating of products sold by sellers based in India, rounded to 2 decimal places?
+  sql: |
+    SELECT ROUND(AVG(r.rating), 2) FROM reviews r
+    JOIN products p ON p.product_id = r.product_id
+    JOIN sellers s ON s.seller_id = p.seller_id
+    WHERE s.country = 'India'
+
+- id: 49
+  difficulty: moderate
+  kind: join
+  question: How many orders shipped with QuickDrop were delivered after their promised date?
+  sql: |
+    SELECT COUNT(*) FROM shipments
+    WHERE carrier = 'QuickDrop' AND delivered_at::date > promised_by
+
+- id: 50
+  difficulty: moderate
+  kind: join
+  question: What is the total amount refunded to customers in the United Kingdom?
+  sql: |
+    SELECT SUM(p.amount) FROM payments p
+    JOIN orders o ON o.order_id = p.order_id
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE p.status = 'refunded' AND c.country = 'United Kingdom'
+
+- id: 51
+  difficulty: moderate
+  kind: join
+  question: List the email addresses of customers who wrote a 1-star review of a product they did not buy (an unverified review). Show each email once.
+  sql: |
+    SELECT DISTINCT c.email FROM reviews r
+    JOIN customers c ON c.customer_id = r.customer_id
+    WHERE r.rating = 1 AND NOT r.verified_purchase
+
+- id: 52
+  difficulty: moderate
+  kind: join
+  question: For each carrier, what is the average number of hours from an order being placed to it being shipped? Show the carrier and the average, rounded to 1 decimal place.
+  sql: |
+    SELECT s.carrier, ROUND(AVG(EXTRACT(EPOCH FROM s.shipped_at - o.ordered_at) / 3600)::numeric, 1)
+    FROM shipments s
+    JOIN orders o ON o.order_id = s.order_id
+    GROUP BY s.carrier
+
+- id: 53
+  difficulty: moderate
+  kind: join
+  question: How many plus members placed at least one order in 2025?
+  sql: |
+    SELECT COUNT(DISTINCT c.customer_id) FROM customers c
+    JOIN orders o ON o.customer_id = c.customer_id
+    WHERE c.membership = 'plus'
+      AND o.ordered_at >= TIMESTAMPTZ '2025-01-01 00:00+00'
+      AND o.ordered_at < TIMESTAMPTZ '2026-01-01 00:00+00'
+
+- id: 54
+  difficulty: moderate
+  kind: join
+  question: Which products from the brand Lumen were ordered more than 50 times, counting order lines? Show the product name and the number of order lines.
+  sql: |
+    SELECT p.name, COUNT(*) FROM order_items i
+    JOIN products p ON p.product_id = i.product_id
+    WHERE p.brand = 'Lumen'
+    GROUP BY p.product_id, p.name
+    HAVING COUNT(*) > 50
+
+- id: 55
+  difficulty: moderate
+  kind: join
+  question: How many orders paid by cash on delivery were later returned?
+  sql: |
+    SELECT COUNT(DISTINCT o.order_id) FROM orders o
+    JOIN payments p ON p.order_id = o.order_id
+    WHERE p.method = 'cash_on_delivery' AND o.status = 'returned'
+
+- id: 56
+  difficulty: moderate
+  kind: join
+  question: Which customers in Berlin have placed at least 10 orders? Show their customer id and number of orders.
+  sql: |
+    SELECT c.customer_id, COUNT(*) FROM customers c
+    JOIN orders o ON o.customer_id = c.customer_id
+    WHERE c.city = 'Berlin'
+    GROUP BY c.customer_id
+    HAVING COUNT(*) >= 10
+
+- id: 57
+  difficulty: moderate
+  kind: join
+  question: How many distinct products were sold, in orders that were not cancelled, by sellers that joined in 2025?
+  sql: |
+    SELECT COUNT(DISTINCT i.product_id) FROM order_items i
+    JOIN orders o ON o.order_id = i.order_id
+    JOIN products p ON p.product_id = i.product_id
+    JOIN sellers s ON s.seller_id = p.seller_id
+    WHERE o.status <> 'cancelled'
+      AND s.joined_on >= DATE '2025-01-01' AND s.joined_on < DATE '2026-01-01'
+
+- id: 58
+  difficulty: moderate
+  kind: join
+  question: What is the average list price of products in the Laptops category, rounded to 2 decimal places?
+  sql: |
+    SELECT ROUND(AVG(p.list_price), 2) FROM products p
+    JOIN categories c ON c.category_id = p.category_id
+    WHERE c.name = 'Laptops'
+
+- id: 59
+  difficulty: moderate
+  kind: join
+  question: Show the name of each product in the Board Games category whose list price is above the category's average list price.
+  sql: |
+    SELECT p.name FROM products p
+    JOIN categories c ON c.category_id = p.category_id
+    WHERE c.name = 'Board Games'
+      AND p.list_price > (
+        SELECT AVG(p2.list_price) FROM products p2 WHERE p2.category_id = c.category_id
+      )
+
+- id: 60
+  difficulty: moderate
+  kind: join
+  question: How many reviews were written by customers who live in the same country as the seller of the reviewed product?
+  sql: |
+    SELECT COUNT(*) FROM reviews r
+    JOIN customers c ON c.customer_id = r.customer_id
+    JOIN products p ON p.product_id = r.product_id
+    JOIN sellers s ON s.seller_id = p.seller_id
+    WHERE c.country = s.country
+
+- id: 61
+  difficulty: moderate
+  kind: join
+  question: What is the total value of the order lines of order 1000, computed as quantity times unit price after the line discount? Round to 2 decimal places.
+  sql: |
+    SELECT ROUND(SUM(quantity * unit_price * (1 - discount)), 2) FROM order_items
+    WHERE order_id = 1000
+
+- id: 62
+  difficulty: moderate
+  kind: join
+  question: For order 1000, list each product's name, the quantity ordered and the unit price paid.
+  sql: |
+    SELECT p.name, i.quantity, i.unit_price FROM order_items i
+    JOIN products p ON p.product_id = i.product_id
+    WHERE i.order_id = 1000
+
+- id: 63
+  difficulty: moderate
+  kind: join
+  question: How many order lines were sold at a unit price higher than the product's current list price?
+  sql: |
+    SELECT COUNT(*) FROM order_items i
+    JOIN products p ON p.product_id = i.product_id
+    WHERE i.unit_price > p.list_price
+
+- id: 64
+  difficulty: moderate
+  kind: join
+  question: How many products that are no longer sold were ordered in 2025?
+  sql: |
+    SELECT COUNT(DISTINCT p.product_id) FROM products p
+    JOIN order_items i ON i.product_id = p.product_id
+    JOIN orders o ON o.order_id = i.order_id
+    WHERE NOT p.is_active
+      AND o.ordered_at >= TIMESTAMPTZ '2025-01-01 00:00+00'
+      AND o.ordered_at < TIMESTAMPTZ '2026-01-01 00:00+00'
+
+- id: 65
+  difficulty: moderate
+  kind: join
+  question: Which customer spent the most in captured payments? Show the customer's first name, last name and the total captured amount.
+  sql: |
+    SELECT c.first_name, c.last_name, SUM(p.amount) FROM payments p
+    JOIN orders o ON o.order_id = p.order_id
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE p.status = 'captured'
+    GROUP BY c.customer_id, c.first_name, c.last_name
+    ORDER BY SUM(p.amount) DESC, c.customer_id
+    LIMIT 1
+
+- id: 66
+  difficulty: challenging
+  kind: advanced
+  question: For each month of 2025, how many orders were placed? Show the month as a number from 1 to 12 and the number of orders.
+  sql: |
+    SELECT EXTRACT(MONTH FROM ordered_at)::int, COUNT(*) FROM orders
+    WHERE ordered_at >= TIMESTAMPTZ '2025-01-01 00:00+00'
+      AND ordered_at < TIMESTAMPTZ '2026-01-01 00:00+00'
+    GROUP BY 1
+
+- id: 67
+  difficulty: challenging
+  kind: advanced
+  question: By what percentage did the number of orders grow from 2024 to 2025? Round to 1 decimal place.
+  sql: |
+    SELECT ROUND(100.0 * (
+      COUNT(*) FILTER (WHERE EXTRACT(YEAR FROM ordered_at) = 2025)
+      - COUNT(*) FILTER (WHERE EXTRACT(YEAR FROM ordered_at) = 2024)
+    ) / COUNT(*) FILTER (WHERE EXTRACT(YEAR FROM ordered_at) = 2024), 1)
+    FROM orders
+
+- id: 68
+  difficulty: challenging
+  kind: advanced
+  question: In each top-level category, which product had the most units ordered over orders that were not cancelled? Show the top-level category name, the product name and the units.
+  sql: |
+    WITH units AS (
+      SELECT t.name AS category, p.product_id, p.name, SUM(i.quantity) AS units
+      FROM order_items i
+      JOIN orders o ON o.order_id = i.order_id
+      JOIN products p ON p.product_id = i.product_id
+      JOIN categories s ON s.category_id = p.category_id
+      JOIN categories t ON t.category_id = s.parent_id
+      WHERE o.status <> 'cancelled'
+      GROUP BY t.name, p.product_id, p.name
+    ), ranked AS (
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY category ORDER BY units DESC, product_id) AS n
+      FROM units
+    )
+    SELECT category, name, units FROM ranked WHERE n = 1
+
+- id: 69
+  difficulty: challenging
+  kind: advanced
+  question: How many customers placed their first order in the same calendar month in which they signed up?
+  sql: |
+    SELECT COUNT(*) FROM (
+      SELECT c.customer_id FROM customers c
+      JOIN orders o ON o.customer_id = c.customer_id
+      GROUP BY c.customer_id, c.signup_date
+      HAVING date_trunc('month', MIN(o.ordered_at))::date = date_trunc('month', c.signup_date)::date
+    ) AS quick
+
+- id: 70
+  difficulty: challenging
+  kind: advanced
+  question: What is the median list price of all products, rounded to 2 decimal places?
+  sql: |
+    SELECT ROUND((PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY list_price))::numeric, 2)
+    FROM products
+
+- id: 71
+  difficulty: challenging
+  kind: advanced
+  question: How many customers placed orders in each of the three years 2023, 2024 and 2025?
+  sql: |
+    SELECT COUNT(*) FROM (
+      SELECT customer_id FROM orders
+      GROUP BY customer_id
+      HAVING COUNT(DISTINCT EXTRACT(YEAR FROM ordered_at)) = 3
+    ) AS loyal
+
+- id: 72
+  difficulty: challenging
+  kind: advanced
+  question: What is the average number of days between a customer's consecutive orders, over customers with at least two orders? Count every order whatever its status, and round to 1 decimal place.
+  sql: |
+    SELECT ROUND(AVG(gap)::numeric, 1) FROM (
+      SELECT EXTRACT(EPOCH FROM ordered_at - LAG(ordered_at) OVER (
+        PARTITION BY customer_id ORDER BY ordered_at, order_id)) / 86400 AS gap
+      FROM orders
+    ) AS gaps
+    WHERE gap IS NOT NULL
+
+- id: 73
+  difficulty: challenging
+  kind: advanced
+  question: Which pairs of products were most often bought together in the same order? Show the two product ids, smaller first, and the number of orders, for the 3 most frequent pairs.
+  sql: |
+    SELECT a.product_id, b.product_id, COUNT(*) FROM order_items a
+    JOIN order_items b ON b.order_id = a.order_id AND b.product_id > a.product_id
+    GROUP BY a.product_id, b.product_id
+    ORDER BY COUNT(*) DESC, a.product_id, b.product_id
+    LIMIT 3
+
+- id: 74
+  difficulty: challenging
+  kind: advanced
+  question: How many sellers have at least one product with no reviews at all?
+  sql: |
+    SELECT COUNT(DISTINCT p.seller_id) FROM products p
+    WHERE NOT EXISTS (SELECT 1 FROM reviews r WHERE r.product_id = p.product_id)
+
+- id: 75
+  difficulty: challenging
+  kind: advanced
+  question: For each year, what share of that year's orders was placed by plus members? Show the year as a number and the percentage, rounded to 1 decimal place.
+  sql: |
+    SELECT EXTRACT(YEAR FROM o.ordered_at)::int,
+           ROUND(100.0 * COUNT(*) FILTER (WHERE c.membership = 'plus') / COUNT(*), 1)
+    FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    GROUP BY 1
+
+- id: 76
+  difficulty: challenging
+  kind: advanced
+  question: Which customer waited the longest between signing up and placing their first order? Show the customer id and the number of days.
+  sql: |
+    SELECT c.customer_id, MIN(o.ordered_at)::date - c.signup_date AS days FROM customers c
+    JOIN orders o ON o.customer_id = c.customer_id
+    GROUP BY c.customer_id, c.signup_date
+    ORDER BY days DESC, c.customer_id
+    LIMIT 1
+
+- id: 77
+  difficulty: challenging
+  kind: advanced
+  question: How many orders contained products from at least three different top-level categories?
+  sql: |
+    SELECT COUNT(*) FROM (
+      SELECT i.order_id FROM order_items i
+      JOIN products p ON p.product_id = i.product_id
+      JOIN categories s ON s.category_id = p.category_id
+      GROUP BY i.order_id
+      HAVING COUNT(DISTINCT s.parent_id) >= 3
+    ) AS wide
+
+- id: 78
+  difficulty: challenging
+  kind: advanced
+  question: What fraction of reviews of products in the Phones category are 5 stars, as a percentage rounded to 1 decimal place?
+  sql: |
+    SELECT ROUND(100.0 * COUNT(*) FILTER (WHERE r.rating = 5) / COUNT(*), 1) FROM reviews r
+    JOIN products p ON p.product_id = r.product_id
+    JOIN categories c ON c.category_id = p.category_id
+    WHERE c.name = 'Phones'
+
+- id: 79
+  difficulty: challenging
+  kind: advanced
+  question: Show the order id and the number of hours late of the 5 deliveries that arrived latest after the end of their promised date. The promised date ends at midnight UTC at the end of that day; round the hours to 1 decimal place.
+  sql: |
+    SELECT order_id,
+           ROUND((EXTRACT(EPOCH FROM delivered_at - (promised_by + 1)::timestamptz) / 3600)::numeric, 1)
+    FROM shipments
+    WHERE delivered_at IS NOT NULL
+    ORDER BY delivered_at - (promised_by + 1)::timestamptz DESC, order_id
+    LIMIT 5
+
+- id: 80
+  difficulty: challenging
+  kind: advanced
+  question: How many customers have written more reviews than they have orders?
+  sql: |
+    SELECT COUNT(*) FROM customers c
+    WHERE (SELECT COUNT(*) FROM reviews r WHERE r.customer_id = c.customer_id)
+        > (SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.customer_id)
+
+- id: 81
+  difficulty: challenging
+  kind: advanced
+  question: For each quarter of 2025, what was the number of distinct customers who placed an order? Show the quarter as a number from 1 to 4 and the number of customers.
+  sql: |
+    SELECT EXTRACT(QUARTER FROM ordered_at)::int, COUNT(DISTINCT customer_id) FROM orders
+    WHERE ordered_at >= TIMESTAMPTZ '2025-01-01 00:00+00'
+      AND ordered_at < TIMESTAMPTZ '2026-01-01 00:00+00'
+    GROUP BY 1
+
+- id: 82
+  difficulty: challenging
+  kind: advanced
+  question: Which coupon code was used on the most orders by customers in the United States? Show the code and the number of orders.
+  sql: |
+    SELECT o.coupon_code, COUNT(*) FROM orders o
+    JOIN customers c ON c.customer_id = o.customer_id
+    WHERE c.country = 'United States' AND o.coupon_code IS NOT NULL
+    GROUP BY o.coupon_code
+    ORDER BY COUNT(*) DESC, o.coupon_code
+    LIMIT 1
+
+- id: 83
+  difficulty: challenging
+  kind: advanced
+  question: What is the cumulative number of customers who had signed up by the end of each year 2023, 2024 and 2025? Show the year as a number and the running total.
+  sql: |
+    SELECT y, (SELECT COUNT(*) FROM customers WHERE signup_date < make_date(y + 1, 1, 1))
+    FROM generate_series(2023, 2025) AS y
+
+- id: 84
+  difficulty: challenging
+  kind: advanced
+  question: Which sub-categories have an average review rating below 3.2, counting all reviews of their products? Show the sub-category name and the average rounded to 2 decimal places.
+  sql: |
+    SELECT c.name, ROUND(AVG(r.rating), 2) FROM reviews r
+    JOIN products p ON p.product_id = r.product_id
+    JOIN categories c ON c.category_id = p.category_id
+    GROUP BY c.category_id, c.name
+    HAVING AVG(r.rating) < 3.2
+
+- id: 85
+  difficulty: challenging
+  kind: advanced
+  question: Among orders that were delivered, what is the average number of hours between shipping and delivery for each carrier? Show the carrier and the hours rounded to 1 decimal place.
+  sql: |
+    SELECT carrier, ROUND((AVG(EXTRACT(EPOCH FROM delivered_at - shipped_at)) / 3600)::numeric, 1)
+    FROM shipments
+    WHERE delivered_at IS NOT NULL
+    GROUP BY carrier
+
+- id: 86
+  difficulty: moderate
+  kind: business
+  question: What was the GMV in 2024? Round to 2 decimal places.
+  sql: |
+    SELECT ROUND(SUM(i.quantity * i.unit_price * (1 - i.discount)), 2) FROM order_items i
+    JOIN orders o ON o.order_id = i.order_id
+    WHERE o.status <> 'cancelled'
+      AND o.ordered_at >= TIMESTAMPTZ '2024-01-01 00:00+00'
+      AND o.ordered_at < TIMESTAMPTZ '2025-01-01 00:00+00'
+
+- id: 87
+  difficulty: moderate
+  kind: business
+  question: How many active customers did the store have in December 2025?
+  sql: |
+    SELECT COUNT(DISTINCT customer_id) FROM orders
+    WHERE status <> 'cancelled'
+      AND ordered_at >= TIMESTAMPTZ '2025-12-01 00:00+00'
+      AND ordered_at < TIMESTAMPTZ '2026-01-01 00:00+00'
+
+- id: 88
+  difficulty: moderate
+  kind: business
+  question: How many repeat buyers does the store have?
+  sql: |
+    SELECT COUNT(*) FROM (
+      SELECT customer_id FROM orders WHERE status <> 'cancelled'
+      GROUP BY customer_id HAVING COUNT(*) >= 2
+    ) AS repeat
+
+- id: 89
+  difficulty: moderate
+  kind: business
+  question: How many late deliveries were there in 2025, by delivery date?
+  sql: |
+    SELECT COUNT(*) FROM shipments
+    WHERE delivered_at::date > promised_by
+      AND delivered_at >= TIMESTAMPTZ '2025-01-01 00:00+00'
+      AND delivered_at < TIMESTAMPTZ '2026-01-01 00:00+00'
+
+- id: 90
+  difficulty: challenging
+  kind: business
+  question: What is the on-time delivery rate for each carrier? Show the carrier and the rate rounded to 1 decimal place.
+  sql: |
+    SELECT carrier,
+           ROUND(100.0 * COUNT(*) FILTER (WHERE delivered_at::date <= promised_by) / COUNT(*), 1)
+    FROM shipments
+    WHERE delivered_at IS NOT NULL
+    GROUP BY carrier
+
+- id: 91
+  difficulty: moderate
+  kind: business
+  question: What was the average order value in 2025, rounded to 2 decimal places?
+  sql: |
+    SELECT ROUND(SUM(i.quantity * i.unit_price * (1 - i.discount))
+                 / COUNT(DISTINCT o.order_id), 2)
+    FROM orders o
+    JOIN order_items i ON i.order_id = o.order_id
+    WHERE o.status <> 'cancelled'
+      AND o.ordered_at >= TIMESTAMPTZ '2025-01-01 00:00+00'
+      AND o.ordered_at < TIMESTAMPTZ '2026-01-01 00:00+00'
+
+- id: 92
+  difficulty: moderate
+  kind: business
+  question: What is the store's return rate, rounded to 1 decimal place?
+  sql: |
+    SELECT ROUND(100.0 * COUNT(*) FILTER (WHERE status = 'returned') / COUNT(*), 1) FROM orders
+    WHERE status IN ('delivered', 'returned')
+
+- id: 93
+  difficulty: challenging
+  kind: business
+  question: What was the net revenue of each top-level category in FY2024? Show the category name and the net revenue rounded to 2 decimal places.
+  sql: |
+    SELECT t.name, ROUND(SUM(i.quantity * i.unit_price * (1 - i.discount)), 2)
+    FROM order_items i
+    JOIN orders o ON o.order_id = i.order_id
+    JOIN products p ON p.product_id = i.product_id
+    JOIN categories s ON s.category_id = p.category_id
+    JOIN categories t ON t.category_id = s.parent_id
+    WHERE o.status NOT IN ('cancelled', 'returned')
+      AND o.ordered_at >= TIMESTAMPTZ '2024-04-01 00:00+00'
+      AND o.ordered_at < TIMESTAMPTZ '2025-04-01 00:00+00'
+    GROUP BY t.name
+
+- id: 94
+  difficulty: moderate
+  kind: business
+  question: How many top-rated products are there?
+  sql: |
+    SELECT COUNT(*) FROM (
+      SELECT product_id FROM reviews
+      GROUP BY product_id
+      HAVING COUNT(*) >= 5 AND AVG(rating) >= 4.5
+    ) AS top
+
+- id: 95
+  difficulty: challenging
+  kind: business
+  question: How many dormant sellers were there in 2024?
+  sql: |
+    SELECT COUNT(*) FROM sellers s
+    WHERE s.joined_on < DATE '2024-01-01'
+      AND NOT EXISTS (
+      SELECT 1 FROM products p
+      JOIN order_items i ON i.product_id = p.product_id
+      JOIN orders o ON o.order_id = i.order_id
+      WHERE p.seller_id = s.seller_id
+        AND o.status <> 'cancelled'
+        AND o.ordered_at >= TIMESTAMPTZ '2024-01-01 00:00+00'
+        AND o.ordered_at < TIMESTAMPTZ '2025-01-01 00:00+00'
+    )
+
+- id: 96
+  difficulty: moderate
+  kind: business
+  question: What is the average basket size of orders that were delivered, rounded to 2 decimal places?
+  sql: |
+    SELECT ROUND(AVG(units), 2) FROM (
+      SELECT SUM(i.quantity) AS units FROM order_items i
+      JOIN orders o ON o.order_id = i.order_id
+      WHERE o.status = 'delivered'
+      GROUP BY i.order_id
+    ) AS baskets
+
+- id: 97
+  difficulty: moderate
+  kind: business
+  question: How much was refunded in total in FY2025 so far, by payment time? Round to 2 decimal places.
+  sql: |
+    SELECT ROUND(SUM(amount), 2) FROM payments
+    WHERE status = 'refunded'
+      AND paid_at >= TIMESTAMPTZ '2025-04-01 00:00+00'
+      AND paid_at < TIMESTAMPTZ '2026-04-01 00:00+00'
+
+- id: 98
+  difficulty: challenging
+  kind: business
+  question: Which 3 sellers had the highest GMV in 2025? Show the seller's name and the GMV rounded to 2 decimal places.
+  sql: |
+    SELECT s.name, ROUND(SUM(i.quantity * i.unit_price * (1 - i.discount)), 2) FROM order_items i
+    JOIN orders o ON o.order_id = i.order_id
+    JOIN products p ON p.product_id = i.product_id
+    JOIN sellers s ON s.seller_id = p.seller_id
+    WHERE o.status <> 'cancelled'
+      AND o.ordered_at >= TIMESTAMPTZ '2025-01-01 00:00+00'
+      AND o.ordered_at < TIMESTAMPTZ '2026-01-01 00:00+00'
+    GROUP BY s.seller_id, s.name
+    ORDER BY SUM(i.quantity * i.unit_price * (1 - i.discount)) DESC, s.seller_id
+    LIMIT 3
+
+- id: 99
+  difficulty: challenging
+  kind: business
+  question: What share of repeat buyers are plus members, as a percentage rounded to 1 decimal place?
+  sql: |
+    SELECT ROUND(100.0 * COUNT(*) FILTER (WHERE c.membership = 'plus') / COUNT(*), 1)
+    FROM customers c
+    WHERE (SELECT COUNT(*) FROM orders o
+           WHERE o.customer_id = c.customer_id AND o.status <> 'cancelled') >= 2
+
+- id: 100
+  difficulty: challenging
+  kind: business
+  question: How many customers were active in every quarter of 2025?
+  sql: |
+    SELECT COUNT(*) FROM (
+      SELECT customer_id FROM orders
+      WHERE status <> 'cancelled'
+        AND ordered_at >= TIMESTAMPTZ '2025-01-01 00:00+00'
+        AND ordered_at < TIMESTAMPTZ '2026-01-01 00:00+00'
+      GROUP BY customer_id
+      HAVING COUNT(DISTINCT EXTRACT(QUARTER FROM ordered_at)) = 4
+    ) AS steady
