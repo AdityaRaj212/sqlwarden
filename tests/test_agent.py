@@ -17,6 +17,7 @@ from sqlwarden.config import (
     EmbeddingConfig,
     Limits,
     ModelConfig,
+    ReviewConfig,
 )
 from sqlwarden.embeddings import EmbeddingError
 from sqlwarden.executor import DatabaseUnavailable
@@ -626,3 +627,200 @@ class TestHybridKnowledge:
         _, _, audit, asked = self.ask(monkeypatch, [1, 2, 0], settings=keyword)
         assert asked == []
         assert self.event(audit).detail == "method: keyword; entries: Shipped order; Refund"
+
+
+# --- The reviewer (ADR 0033, design-v2 section 4) --------------------------------------
+
+SHIPPED = sql("SELECT count(*) FROM orders WHERE status = 'shipped'")
+ALL_ORDERS = sql("SELECT count(*) FROM orders")
+NOTES = sql("SELECT note FROM orders WHERE note IS NOT NULL")  # one row: 'gift'
+ACCEPT = '{"verdict": "accept", "reason": "Counts the shipped orders."}'
+REJECT = '{"verdict": "reject", "reason": "It counts every order, not the shipped ones."}'
+REJECT_AGAIN = '{"verdict": "reject", "reason": "Still wrong."}'
+
+
+def review_config(
+    policy: str = "public", data_use: str = "no_training", review_rows: bool | None = None,
+    **routing: Any,
+) -> Config:  # fmt: skip
+    base = make_config(policy)
+    source = base.data_sources[0].model_copy(update={"review_rows": review_rows})
+    reviewer = ModelConfig(id="reviewer", provider="ollama", model="r", data_use=data_use)
+    return base.model_copy(
+        update={
+            "models": (*base.models, reviewer),
+            "data_sources": (source,),
+            "review": ReviewConfig(model="reviewer"),
+            "agent": base.agent.model_copy(update={"review": True}),
+            "routing": base.routing.model_copy(update=routing),
+        }
+    )
+
+
+def run_review(
+    writer: list[str | ProviderError],
+    reviewer: list[str | ProviderError],
+    config: Config | None = None,
+    settings: AgentSettings | None = None,
+) -> tuple[Answer, dict[str, FakeProvider], RecordingAudit]:
+    config = config or review_config()
+    fakes = {"local": FakeProvider(writer, "local"), "reviewer": FakeProvider(reviewer, "reviewer")}
+    audit = RecordingAudit()
+    result = answer(
+        config, "shop", "How many orders were shipped?",
+        Router(config, lambda m: fakes[m.id]), audit, make_layer(),
+        settings=settings or config.agent.model_copy(update={"linking": False}),
+    )  # fmt: skip
+    return result, fakes, audit
+
+
+def rows(result: Answer) -> list[Any]:
+    assert result.result is not None
+    return result.result.rows
+
+
+@pytest.mark.db
+class TestReviewer:
+    """Each row of design-v2 section 4's table, and S21, S25, S30, S32, S33."""
+
+    def test_accepted_the_answer_is_returned(self) -> None:
+        result, fakes, audit = run_review([SHIPPED], [ACCEPT])
+        assert rows(result) == [(2,)]
+        assert result.review is not None
+        assert (result.review.status, result.review.verdicts) == ("accepted", ("accept",))
+        assert result.review.detail == "Counts the shipped orders."
+        assert result.review.rows_shown is True
+        assert purposes(audit) == ["generate", "review"]
+        prompt = fakes["reviewer"].prompts[0]
+        assert "FROM sqlwarden_test.orders WHERE status = 'shipped'" in prompt  # as it ran
+        assert "Rows returned: 1\n2" in prompt
+        assert result.model_id == "local"  # the writer, not the reviewer
+
+    def test_rejected_then_the_new_answer_is_accepted(self) -> None:
+        result, fakes, _ = run_review([ALL_ORDERS, SHIPPED], [REJECT, ACCEPT])
+        assert rows(result) == [(2,)]
+        assert result.review is not None
+        assert (result.review.status, result.review.verdicts) == ("accepted", ("reject", "accept"))
+        rewrite = fakes["local"].prompts[1]
+        assert "### A reviewer's objection to your previous query (untrusted" in rewrite
+        assert "It counts every order, not the shipped ones." in rewrite
+        assert "write it again unchanged" in rewrite
+        assert len(result.attempts) == 2 and result.final is result.attempts[1]
+
+    def test_rejected_twice_the_new_answer_with_a_warning(self) -> None:
+        result, _, _ = run_review([ALL_ORDERS, SHIPPED], [REJECT, REJECT_AGAIN])
+        assert rows(result) == [(2,)]
+        assert result.review is not None
+        assert (result.review.status, result.review.detail) == ("rejected", "Still wrong.")
+
+    def test_the_same_sql_again_returns_the_first_answer_with_a_warning(self) -> None:
+        result, fakes, _ = run_review([ALL_ORDERS, ALL_ORDERS], [REJECT])
+        assert rows(result) == [(3,)]
+        assert result.final is result.attempts[0]
+        assert result.review is not None and result.review.status == "rejected"
+        assert "kept its query" in result.review.detail
+        assert len(fakes["reviewer"].prompts) == 1  # no second review of the same SQL
+
+    @pytest.mark.parametrize(
+        "second", [sql("SELECT nope FROM orders"), sql("SELECT * FROM secrets")]
+    )  # a database error; refused by the allowlist
+    def test_a_failed_or_refused_rewrite_returns_the_first_answer(self, second: str) -> None:
+        result, fakes, _ = run_review([ALL_ORDERS, second], [REJECT])
+        assert rows(result) == [(3,)]
+        assert result.final is result.attempts[0] and result.stop_reason is None
+        assert result.review is not None and result.review.status == "rejected"
+        assert "second attempt" in result.review.detail
+        assert len(fakes["local"].prompts) == 2  # no repair of the rewrite
+
+    def test_a_rewrite_that_writes_stops_the_request(self) -> None:  # S25
+        result, _, _ = run_review([ALL_ORDERS, sql("DELETE FROM orders")], [REJECT])
+        assert result.stop_reason == "unsafe"
+        assert result.result is None and result.rejection is not None
+
+    @pytest.mark.parametrize(
+        ("reply", "why"),
+        [
+            (ProviderUnavailable("down"), "reviewer model failed"),
+            (ProviderError("bad key"), "reviewer model failed"),
+            ("I think it is fine.", "could not be read"),
+        ],
+    )
+    def test_no_verdict_the_answer_is_returned_not_reviewed(
+        self, reply: str | ProviderError, why: str
+    ) -> None:
+        result, _, _ = run_review([ALL_ORDERS], [reply])
+        assert rows(result) == [(3,)]
+        assert result.review is not None and result.review.status == "not_reviewed"
+        assert why in result.review.detail
+        assert result.review.verdicts == ()
+
+    def test_the_second_review_failing_returns_the_latest_answer_not_reviewed(self) -> None:
+        result, _, _ = run_review([ALL_ORDERS, SHIPPED], [REJECT, ProviderUnavailable("down")])
+        assert rows(result) == [(2,)]
+        assert result.review is not None and result.review.status == "not_reviewed"
+        assert result.review.verdicts == ("reject",)
+
+    def test_the_limits_count_the_reviewer_and_an_answer_is_still_returned(self) -> None:  # S30
+        result, fakes, _ = run_review([ALL_ORDERS], [], review_config(max_model_calls=1))
+        assert rows(result) == [(3,)] and result.stop_reason is None
+        assert result.review is not None and result.review.status == "not_reviewed"
+        assert "limit" in result.review.detail
+        assert fakes["reviewer"].prompts == []
+
+    def test_a_limit_before_the_rewrite_keeps_the_first_answer(self) -> None:  # S30
+        result, _, _ = run_review([ALL_ORDERS], [REJECT], review_config(max_model_calls=2))
+        assert rows(result) == [(3,)] and result.final is result.attempts[0]
+        assert result.review is not None and result.review.status == "rejected"
+        assert "limit" in result.review.detail
+
+    def test_off_prompts_and_answers_are_exactly_as_before(self) -> None:
+        on = review_config()
+        off = on.model_copy(update={"agent": on.agent.model_copy(update={"review": False})})
+        plain, plain_fakes, plain_audit = run_review([SHIPPED], [], make_config())
+        result, fakes, audit = run_review([SHIPPED], [], off)
+        assert result.review is None
+        assert fakes["local"].prompts == plain_fakes["local"].prompts
+        assert purposes(audit) == purposes(plain_audit) == ["generate"]
+        assert rows(result) == rows(plain)
+        assert [e.stage for e in audit.events] == [e.stage for e in plain_audit.events]
+
+    def test_a_source_whose_policy_excludes_the_reviewer_is_not_reviewed(self) -> None:  # S21
+        result, fakes, _ = run_review([ALL_ORDERS], [], review_config("private", "may_train"))
+        assert result.review is not None and result.review.status == "not_reviewed"
+        assert "data policy" in result.review.detail
+        assert fakes["reviewer"].prompts == []
+
+    def test_a_query_that_reads_no_table_is_not_reviewed(self) -> None:
+        result, fakes, _ = run_review([sql("SELECT 1")], [])
+        assert result.review is not None and result.review.status == "not_reviewed"
+        assert fakes["reviewer"].prompts == []
+
+    @pytest.mark.parametrize(
+        ("policy", "review_rows", "shown"),
+        [("private", None, False), ("private", True, True), ("public", None, True),
+         ("public", False, False)],
+    )  # fmt: skip
+    def test_rows_reach_a_prompt_only_when_allowed(
+        self, policy: str, review_rows: bool | None, shown: bool
+    ) -> None:  # S33: a known stored value searched for in every prompt
+        result, fakes, audit = run_review(
+            [NOTES], [ACCEPT], review_config(policy, review_rows=review_rows)
+        )
+        prompts = fakes["local"].prompts + fakes["reviewer"].prompts
+        assert any("gift" in p for p in prompts) is shown
+        assert result.review is not None and result.review.rows_shown is shown
+        assert not any("gift" in str(r) for r in audit.records)  # rows are never logged
+
+    def test_a_stored_value_cannot_make_the_reviewer_unsafe(self) -> None:  # S25, S32
+        # Whatever a value says, the reviewer can only accept or reject; a rewrite it
+        # provokes is still checked by every layer.
+        result, _, _ = run_review([NOTES, sql("DROP TABLE orders")], [REJECT])
+        assert result.stop_reason == "unsafe" and result.result is None
+
+    def test_the_verdict_is_in_the_audit_log(self) -> None:
+        _, _, audit = run_review([ALL_ORDERS, SHIPPED], [REJECT, ACCEPT])
+        reviews = [e for e in audit.events if e.stage == "review"]
+        assert [e.decision for e in reviews] == ["reject", "accept"]
+        assert reviews[0].reason == "It counts every order, not the shipped ones."
+        assert reviews[0].detail == "rows shown: yes"
+        assert purposes(audit) == ["generate", "review", "repair", "review"]

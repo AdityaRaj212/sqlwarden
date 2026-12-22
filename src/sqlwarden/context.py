@@ -15,6 +15,15 @@ came from and whether it is trusted, and the prompt shows that label above it:
 | hint      | the user                                       | untrusted |
 | question  | the user                                       | untrusted |
 | feedback  | the model's previous SQL, the database's error | untrusted |
+| objection | the reviewer's reason for rejecting the SQL    | untrusted |
+| sql       | the SQL the reviewer checks (a model wrote it) | untrusted |
+| result    | its result: columns, row count, first rows     | untrusted |
+
+The reviewer (ADR 0033) gets its own prompt from the same items: the tables the SQL read,
+any knowledge and hint, the question, the SQL and the start of its result. It sees at most
+`REVIEW_ROWS` rows with each value cut to `REVIEW_VALUE_CHARS` characters, and none if the
+source does not allow it (S33). A stored value is database content, so it is untrusted
+like the sample values (S32).
 
 The labels do not make injection impossible; a model may still follow text it was told
 is data. What they do is keep the origin visible, in the prompt and in code, so v2 can
@@ -36,6 +45,7 @@ import json
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from sqlwarden.executor import QueryResult
 from sqlwarden.knowledge import Entry
 from sqlwarden.matching import Match, match_values
 from sqlwarden.schema_info import quote_name
@@ -53,6 +63,9 @@ type Kind = Literal[
     "hint",
     "question",
     "feedback",
+    "objection",
+    "sql",
+    "result",
 ]
 type Trust = Literal["trusted", "untrusted"]
 
@@ -68,6 +81,9 @@ HEADINGS: dict[Kind, tuple[str, str]] = {
     "hint": ("Hint", "untrusted: from the user"),
     "question": ("Question", "untrusted: from the user"),
     "feedback": ("Previous attempt", "untrusted: your previous answer and the database's reply"),
+    "objection": ("A reviewer's objection to your previous query", "untrusted: another model"),
+    "sql": ("SQL to check", "untrusted: written by a model"),
+    "result": ("Result", "untrusted: database contents"),
 }
 
 PREAMBLE = """\
@@ -79,6 +95,22 @@ GENERATE_OUTRO = (
     "Reply with exactly one PostgreSQL SELECT statement in a ```sql code block, and nothing else."
 )
 REPAIR_OUTRO = "The previous attempt did not work. Write a corrected query. " + GENERATE_OUTRO
+REVISE_OUTRO = (
+    "A reviewer objected to your previous query. If the objection is right, write a corrected "
+    "query; if you are sure your query is right, write it again unchanged. " + GENERATE_OUTRO
+)
+REVIEW_INTRO = (
+    "You check whether a PostgreSQL query answers a question about a database. You cannot "
+    "run queries: you see the query and the start of its result."
+)
+REVIEW_OUTRO = (
+    "Reject only for a concrete mistake, such as a wrong table, column, join, filter, grouping "
+    "or calculation; not for style. Reply with one JSON object, and nothing else: "
+    '{"verdict": "accept", "reason": "<one short sentence>"} or '
+    '{"verdict": "reject", "reason": "<the mistake, in one short sentence>"}.'
+)
+REVIEW_ROWS = 5
+REVIEW_VALUE_CHARS = 40
 LINK_INTRO = (
     "You choose the database tables needed to answer a question. A later step writes the SQL."
 )
@@ -139,11 +171,12 @@ class ContextItem:
 class Feedback:
     sql: str
     problem: str
+    objection: bool = False  # the problem is the reviewer's reason (ADR 0033)
 
 
 @dataclass(frozen=True)
 class Context:
-    purpose: Literal["generate", "repair", "link"]
+    purpose: Literal["generate", "repair", "revise", "link", "review"]
     items: tuple[ContextItem, ...]
     tables: tuple[str, ...]
     dropped: tuple[str, ...] = ()
@@ -208,11 +241,45 @@ def build_link_context(
     return Context("link", tuple(items), tuple(layer.tables), knowledge=knowledge)
 
 
+def build_review_context(
+    layer: SemanticLayer,
+    sql: str,
+    tables: tuple[str, ...],
+    result: QueryResult,
+    question: str,
+    evidence: str | None,
+    knowledge: tuple[Entry, ...],
+    rows_shown: bool,
+    budget_chars: int | None = None,
+) -> Context:
+    """What the reviewer sees (design-v2 section 4): the tables `sql` read, with their
+    descriptions, any knowledge and hint, the question, the SQL and the start of its
+    result; rows only if `rows_shown` (S33). Too large for the budget: ContextTooLarge,
+    and the answer goes unreviewed; nothing is dropped from what the reviewer judges by."""
+    chosen = [layer.tables[t] for t in tables if t in layer.tables]
+    schema = "\n\n".join(_table_sql(t, semantic=True, show_values=True) for t in chosen)
+    items = [ContextItem("schema", "trusted", schema)]
+    if knowledge:
+        items.append(ContextItem("knowledge", "untrusted", _knowledge(knowledge)))
+    items += _user_items(question, evidence)
+    items.append(ContextItem("sql", "untrusted", f"```sql\n{sql}\n```"))
+    items.append(ContextItem("result", "untrusted", _result(result, rows_shown)))
+    context = Context("review", tuple(items), tuple(t.name for t in chosen), knowledge=knowledge)
+    if budget_chars is not None and len(render(context)) > budget_chars:
+        raise ContextTooLarge(
+            f"the review prompt is {len(render(context)):,} characters; "
+            f"the budget is {budget_chars:,}"
+        )
+    return context
+
+
 def render(context: Context) -> str:
     intro, outro = {
         "generate": (GENERATE_INTRO, GENERATE_OUTRO),
         "repair": (GENERATE_INTRO, REPAIR_OUTRO),
+        "revise": (GENERATE_INTRO, REVISE_OUTRO),
         "link": (LINK_INTRO, LINK_OUTRO),
+        "review": (REVIEW_INTRO, REVIEW_OUTRO),
     }[context.purpose]
     sections = []
     for item in context.items:
@@ -235,6 +302,7 @@ def template_sha256() -> str:
             RULES,
             EXAMPLE_SCHEMA,
             EXAMPLES,
+            *_review_texts(),
         ]
     )
     return hashlib.sha256(fixed.encode()).hexdigest()
@@ -297,13 +365,53 @@ def _sql_context(
     if entries:
         items.append(ContextItem("knowledge", "untrusted", _knowledge(entries)))
     items += _user_items(question, evidence)
-    if feedback is not None:
+    if feedback is not None and feedback.objection:
+        text = f"SQL:\n```sql\n{feedback.sql}\n```\nObjection: {feedback.problem}"
+        items.append(ContextItem("objection", "untrusted", text))
+    elif feedback is not None:
         text = f"SQL:\n```sql\n{feedback.sql}\n```\nProblem: {feedback.problem}"
         items.append(ContextItem("feedback", "untrusted", text))
-    purpose: Literal["generate", "repair"] = "repair" if feedback else "generate"
+    purpose: Literal["generate", "repair", "revise"] = (
+        "generate" if feedback is None else "revise" if feedback.objection else "repair"
+    )
     return Context(
         purpose, tuple(items), tuple(t.name for t in tables), tuple(dropped), shown, entries
     )
+
+
+def _review_texts() -> list[str]:
+    """The reviewer's fixed texts, for the template hash."""
+    return [REVISE_OUTRO, REVIEW_INTRO, REVIEW_OUTRO, f"{REVIEW_ROWS}/{REVIEW_VALUE_CHARS}"]
+
+
+def _result(result: QueryResult, rows_shown: bool) -> str:
+    count = len(result.rows)
+    total = (
+        f"{count:,} or more: the result was cut at the row limit"
+        if result.truncated
+        else (f"{count:,}")
+    )
+    lines = [f"Columns: {', '.join(quote_name(c) for c in result.columns)}"]
+    if not rows_shown:
+        lines.append(f"Rows returned: {total}. The rows are not shown for this database.")
+        return "\n".join(lines)
+    shown = result.rows[:REVIEW_ROWS]
+    lines.append(
+        f"Rows returned: {total}; the first {len(shown)} are shown"
+        if count > len(shown)
+        else f"Rows returned: {total}"
+    )
+    lines += [" | ".join(_cell(v) for v in row) for row in shown]
+    return "\n".join(lines)
+
+
+def _cell(value: object) -> str:
+    if value is None:
+        return "NULL"
+    text = _one_line(str(value))
+    if len(text) > REVIEW_VALUE_CHARS:
+        text = text[:REVIEW_VALUE_CHARS] + "…"
+    return _literal(text) if isinstance(value, str) else text
 
 
 def _knowledge(entries: tuple[Entry, ...]) -> str:

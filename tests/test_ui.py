@@ -28,7 +28,7 @@ from sqlwarden.api import create_app
 from sqlwarden.config import ModelConfig, load_config
 from sqlwarden.providers.base import Completion, Provider
 from sqlwarden.providers.fake import FakeProvider
-from tests.test_api import AUDIT_ENV, SIGNER, config_path, fake
+from tests.test_api import AUDIT_ENV, SIGNER, add_reviewer_off, config_path, fake, scripted
 
 __all__ = ["config_path"]  # a fixture, used by name
 
@@ -248,7 +248,8 @@ UNTRUSTED: list[dict[str, Any]] = [
     {"columns": [EVIL], "rows": [[EVIL]], "sql": EVIL, "notes": [EVIL],
      "tables_read": [EVIL], "attempts": [{"sql": EVIL, "problem": EVIL}],
      "linking": {"tables": [EVIL], "fallback": None},
-     "route": [{"model": EVIL, "action": EVIL, "reason": EVIL, "detail": EVIL}]},
+     "route": [{"model": EVIL, "action": EVIL, "reason": EVIL, "detail": EVIL}],
+     "review": {"status": "rejected", "detail": EVIL, "rows_shown": True, "verdicts": []}},
     {"outcome": "rejected", "rejection": {"reason": EVIL, "detail": EVIL}, "sql": EVIL},
     {"outcome": "failed", "failure": {"kind": EVIL, "message": EVIL}, "sql": EVIL},
     {"outcome": "stopped", "stop": {"reason": EVIL, "detail": EVIL}, "sql": None},
@@ -265,6 +266,7 @@ def test_untrusted_text_never_reaches_markdown(
              ("link", "fallback"), ("allowlist", "accepted"), ("allowlist", "rejected"),
              ("cost", "rejected"), ("execute", "succeeded"), ("execute", "failed"),
              ("route", "left"), ("route", EVIL), ("knowledge", "found"),
+             ("review", "reject"), ("review", "not_reviewed"), ("review", EVIL),
              (EVIL, EVIL)]  # fmt: skip
     replies(*(step(stage, decision, None, **evil) for stage, decision in known), **changes)
     at = ask(page(), EVIL)
@@ -433,3 +435,77 @@ def test_the_shipped_settings_keep_the_page_local_and_quiet() -> None:
     assert settings["server"]["address"] == "127.0.0.1"
     assert settings["browser"]["gatherUsageStats"] is False
     assert settings["client"]["showErrorDetails"] == "none"
+
+
+def test_a_review_has_its_own_phase_only_when_it_happens(replies: Callable[..., Any]) -> None:
+    ran = [
+        step("request", "recorded", "generate"),
+        step("model", "ok", "check", purpose="generate"),
+        step("allowlist", "accepted", "run"),
+    ]
+    replies(*ran, step("execute", "succeeded", "answer"))
+    assert not any(m.value.endswith("] Review") for m in ask(page()).markdown)
+    replies(*ran, step("execute", "succeeded", "review"),
+            step("model", "ok", "review", purpose="review"),
+            step("review", "accept", "answer"),
+            review={"status": "accepted", "detail": "Fine.", "rows_shown": True,
+                    "verdicts": ["accept"]})  # fmt: skip
+    at = ask(page())
+    bar = [m.value for m in at.markdown if m.value.endswith("] Review")]
+    assert bar and "check_circle" in bar[-1]
+    assert phases(at) == ["done", "waiting", "done", "done", "done"]  # the review did not reset
+    assert "The reviewer found no mistake" in rendered_as_markdown(at)
+
+
+def test_a_rejected_answer_is_shown_with_the_reviewers_reason(
+    replies: Callable[..., Any],
+) -> None:
+    replies(review={"status": "rejected", "detail": "Counts every order.", "rows_shown": True,
+                    "verdicts": ["reject", "reject"]})  # fmt: skip
+    at = ask(page())
+    assert any("doubts this answer" in w.value for w in at.warning)
+    assert "Counts every order." in texts(at)
+
+
+# --- Choosing the reviewer per question (F33) --------------------------------------------
+
+ACCEPTS = '{"verdict": "accept", "reason": "Every name."}'
+
+
+@pytest.mark.db
+def test_without_a_reviewer_there_is_nothing_to_choose(serve: Callable[..., str]) -> None:
+    serve()
+    assert not page().checkbox
+
+
+@pytest.mark.db
+def test_the_reviewer_is_chosen_for_one_question(
+    serve: Callable[..., str], config_path: Path
+) -> None:
+    add_reviewer_off(config_path)
+    serve(factory=scripted({"local": ['["items"]', "SELECT name FROM items"] * 2,
+                            "reviewer": [ACCEPTS]}))  # fmt: skip
+    at = page()
+    assert at.checkbox(key="review").value is False  # the configured default: off
+    at.checkbox(key="review").check().run()
+    ask(at)
+    assert not at.exception
+    assert "A reviewer model found no mistake" in rendered_as_markdown(at)
+    at.checkbox(key="review").uncheck().run()
+    ask(at, "again?")
+    assert "A reviewer model found no mistake" not in rendered_as_markdown(at)
+
+
+@pytest.mark.db
+def test_a_retry_keeps_the_reviewer_choice(serve: Callable[..., str], config_path: Path) -> None:
+    add_reviewer_off(config_path)
+    serve(factory=scripted({"local": ['["items"]', "SELECT name FROM items"],
+                            "second": ['["items"]', "SELECT name FROM items"],
+                            "reviewer": [ACCEPTS, ACCEPTS]}))  # fmt: skip
+    at = page()
+    at.checkbox(key="review").check().run()
+    ask(at)
+    at.button(key="retry").click().run()
+    assert not at.exception
+    assert "Answered by: second" in texts(at)
+    assert "A reviewer model found no mistake" in rendered_as_markdown(at)

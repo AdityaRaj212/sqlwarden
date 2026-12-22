@@ -168,8 +168,9 @@ def bird_config(tables: dict[str, tuple[str, ...]]) -> Config:
 
 
 def chain_bird_config(bird: Config, chain_file: Config) -> Config:
-    """The BIRD sources with a served configuration's models, chain, routing, agent settings
-    and embedding model (ADR 0040). BIRD sources are public, so every model may see them."""
+    """The BIRD sources with a served configuration's models, chain, routing, agent settings,
+    embedding model (ADR 0040) and reviewer (ADR 0033). BIRD sources are public, so every
+    model may see them, and the reviewer sees rows."""
     return bird.model_copy(
         update={
             "models": chain_file.models,
@@ -177,6 +178,7 @@ def chain_bird_config(bird: Config, chain_file: Config) -> Config:
             "routing": chain_file.routing,
             "agent": chain_file.agent,
             "embedding": chain_file.embedding,
+            "review": chain_file.review,
         }
     )
 
@@ -218,10 +220,11 @@ def harness_identity(
         return {
             "harness": "agent on a model chain, as served (M5, ADR 0010, 0011, 0024)",
             "chain": list(config.chain),
-            "models": [m.model_dump() for m in config.models if m.id in config.chain],
+            "models": [m.model_dump() for m in config.models if m.id in _used(config)],
             "routing": config.routing.model_dump(),
             "agent_settings": config.agent.model_dump(),
             "embedding": config.embedding.model_dump() if config.embedding else None,
+            "review": config.review.model_dump() if config.review else None,
             "prompt_template_sha256": context.template_sha256(),
             "chars_per_token": agent.CHARS_PER_TOKEN,
             "budget_chars": {m.id: agent.budget_chars(m) for m in config.models},
@@ -249,6 +252,14 @@ def harness_identity(
         },
         "overrides": "BIRD database_description files (scripts/bird_semantic.py)",
     }
+
+
+def _used(config: Config) -> set[str]:
+    """The chain's models, and the reviewer if it is on."""
+    used = set(config.chain)
+    if config.agent.review and config.review is not None:
+        used.add(config.review.model)
+    return used
 
 
 def run_identity(

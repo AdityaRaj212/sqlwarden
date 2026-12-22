@@ -12,7 +12,8 @@ agent does not know it is being watched, and three properties follow:
 
 A model call is recorded when it ends, not when it starts, so each step also says what
 comes `next`. It is None after a refused or failed query: the agent then either lets the
-model try again or stops, and only the agent knows which.
+model try again or stops, and only the agent knows which. With the reviewer on (ADR 0033),
+a query that returned rows is followed by `review`; its verdict says what comes after it.
 """
 
 from collections.abc import Callable
@@ -21,7 +22,7 @@ from typing import Literal
 
 from sqlwarden.audit import AuditLog, EventRecord, LlmCallRecord, Record, RequestRecord
 
-type Next = Literal["link", "generate", "check", "run", "answer"]
+type Next = Literal["link", "generate", "check", "run", "review", "answer"]
 
 
 @dataclass(frozen=True)
@@ -30,7 +31,7 @@ class Step:
     decision: str  # the audit log's word: recorded, ok, linked, accepted, rejected, succeeded, ...
     next: Next | None
     attempt: int | None = None
-    purpose: str | None = None  # of a model call: link, generate or repair
+    purpose: str | None = None  # of a model call: link, generate, repair or review
     model: str | None = None
     reason: str | None = None
     detail: str | None = None
@@ -42,9 +43,12 @@ class Step:
 class ProgressLog:
     """An AuditLog that reports each record after the real log has accepted it."""
 
-    def __init__(self, log: AuditLog, report: Callable[[Step], None], linking: bool) -> None:
+    def __init__(
+        self, log: AuditLog, report: Callable[[Step], None], linking: bool, review: bool = False
+    ) -> None:
         self._log = log
         self._report = report
+        self._review = review
         self._next: Next | None = "link" if linking else "generate"
 
     def write(self, record: Record) -> None:
@@ -55,6 +59,13 @@ class ProgressLog:
         match record:
             case RequestRecord():
                 return Step("request", "recorded", self._next)
+            case LlmCallRecord() if record.purpose == "review":
+                # The verdict follows at once; a failed call means "not reviewed".
+                self._next = "review" if record.outcome == "ok" else "answer"
+                return Step(
+                    "model", record.outcome, self._next, purpose=record.purpose,
+                    model=record.model_id, duration_ms=record.duration_ms,
+                )  # fmt: skip
             case LlmCallRecord():
                 linking = record.purpose == "link"
                 if record.outcome != "ok":  # the router tries again or moves to another model
@@ -69,8 +80,12 @@ class ProgressLog:
                 # Other moves along the chain, and the knowledge search before linking
                 # (ADR 0032), do not change what comes next.
                 moved = record.stage == "route" and record.decision != "escalated"
-                if not moved and record.stage != "knowledge":
+                if record.stage == "review":
+                    self._next = "generate" if record.decision == "reject" else "answer"
+                elif not moved and record.stage != "knowledge":
                     self._next = _AFTER.get((record.stage, record.decision))
+                    if self._next == "answer" and self._review:
+                        self._next = "review"
                 return Step(
                     record.stage, record.decision, self._next,
                     attempt=record.attempt or None, reason=record.reason, detail=record.detail,

@@ -65,7 +65,9 @@ One entry per configured source. This response came from the test suite, where `
     "problems": [],
     "warnings": [
       "other_tables: the role can read 5 table(s) the configuration does not list (...); the allowlist still limits queries to the listed ones"
-    ]
+    ],
+    "reviewer": false,
+    "review_by_default": false
   },
   {
     "name": "broken",
@@ -77,7 +79,9 @@ One entry per configured source. This response came from the test suite, where `
       "write_privileges: the role may write or change sqlwarden_test.big, ...",
       "create_privileges: the role may create objects in schema sqlwarden_test"
     ],
-    "warnings": ["..."]
+    "warnings": ["..."],
+    "reviewer": false,
+    "review_by_default": false
   }
 ]
 ```
@@ -90,6 +94,8 @@ One entry per configured source. This response came from the test suite, where `
 | `tables` | The tables questions may use. A query that reads any other table is rejected |
 | `problems` | Why the source was refused, one line per failed check. Empty if it is usable |
 | `warnings` | Findings worth reading that do not block the source |
+| `reviewer` | `true` if a request about this source can ask for the [reviewer](onboarding.md#the-reviewer-optional): a reviewer model is configured and the source's data policy allows it |
+| `review_by_default` | Whether answers are reviewed when a request does not choose (`agent.review`) |
 
 Connection strings are never returned.
 
@@ -110,8 +116,9 @@ curl -s http://127.0.0.1:8000/v1/ask \
 | `source` | string | yes | 1 to 200 characters. A name from `/v1/sources` |
 | `question` | string | yes | 1 to 2,000 characters |
 | `evidence` | string | no | Up to 2,000 characters. A hint that the question alone does not give, such as `cancelled means status = 'cancelled'` |
+| `review` | boolean | no | `true` to have the [reviewer](onboarding.md#the-reviewer-optional) check this answer, `false` to skip it. Left out, the configuration's `agent.review` decides. `true` without a configured reviewer model gets 400 |
 
-**These three fields are the only ones allowed.** Any other field gets 422, for example `model`, `dsn`, `chain` or `limits`. The server's configuration decides which model answers, how the source is reached and every limit.
+**These four fields are the only ones allowed.** Any other field gets 422, for example `model`, `dsn`, `chain` or `limits`. The server's configuration decides which model answers, how the source is reached and every limit. `review` is the one choice left to the person asking ([ADR 0041](adr/0041-the-reviewer-chosen-per-question.md)). It cannot get round the configuration: the reviewer model is the configured one, the source's data policy can still rule it out (the answer then says "not reviewed"), rows are shown only where `review_rows` allows, and the request limits still apply.
 
 ### Response
 
@@ -139,6 +146,7 @@ This example is abridged. Its values are shortened, and the model ids are those 
   "linking": {"tables": ["authors", "books", "order_items"], "fallback": null},
   "notes": [],
   "knowledge": [],
+  "review": null,
   "retry_of": null,
   "retry_token": "eyJ2IjoxLCJyZXF1ZXN0X2lkIjoi….nN6Z-B2MYh1f…"
 }
@@ -149,7 +157,7 @@ This example is abridged. Its values are shortened, and the model ids are those 
 | `request_id` | UUID | The request's id in the audit log |
 | `source` | string | The source that was asked |
 | `outcome` | string | `rows`, `rejected`, `failed` or `stopped` (see [Outcomes](#outcomes)) |
-| `model` | string | The id of the model that gave the final answer |
+| `model` | string | The id of the model that wrote the SQL returned (not the reviewer's) |
 | `sql` | string or null | With `rows` or `failed`: the SQL that ran, with every table qualified by its schema. With `rejected`: the model's SQL, which did not run. Null if there was no SQL |
 | `columns` | list or null | Column names, when there are rows |
 | `rows` | list of lists or null | The result, one list per row (see [Values in rows](#values-in-rows)) |
@@ -159,11 +167,12 @@ This example is abridged. Its values are shortened, and the model ids are those 
 | `rejection` | object or null | `{reason, detail}`: why the safety checks refused the SQL |
 | `failure` | object or null | `{kind, message}`: why the SQL failed when it ran |
 | `stop` | object or null | `{reason, detail}`: why the agent stopped without rows |
-| `attempts` | list | Every attempt before the final one: `{sql, problem}`. The agent repairs its SQL when it is rejected or fails |
+| `attempts` | list | Every attempt except the one returned, in order: `{sql, problem}`. The agent repairs its SQL when it is rejected or fails. With the reviewer on, the returned answer can be an earlier attempt: when the reviewer rejected it and the rewrite failed or repeated it. `problem` is null for an attempt that returned rows |
 | `route` | list | Each move along the model chain: `{model, action, reason, detail}` |
 | `linking` | object or null | `{tables, fallback}`: the tables the model was shown. `fallback` is set when the whole schema was shown instead |
 | `notes` | list of strings | Warnings about this answer, for example that a model's reply hit its output limit |
 | `knowledge` | list of strings | The headings of the knowledge entries the model was shown (see [Business knowledge](onboarding.md#business-knowledge-optional)). Empty when the source has no knowledge file, `agent.knowledge` is off, or nothing matched |
+| `review` | object or null | What the reviewer said about the answer returned, if it is on (see [The reviewer](onboarding.md#the-reviewer-optional)): `{status, detail, rows_shown, verdicts}`. `status` is `accepted`, `rejected` (returned with a warning, also in `notes`) or `not_reviewed`; `detail` is the reviewer's reason or why there was no verdict; `verdicts` lists `accept` or `reject` in order, at most two. `accepted` is another model's opinion, not proof that the answer is right. Null when the reviewer is off |
 | `retry_of` | UUID or null | For a retry: the `request_id` of the request it repeats |
 | `retry_token` | string | Send it to `POST /v1/retry` to ask again on another model. It expires after 24 hours |
 
@@ -258,7 +267,8 @@ curl -s http://127.0.0.1:8000/v1/retry \
 
 | Field | Type | Required | Limits |
 |---|---|---|---|
-| `token` | string | yes | 1 to 32,000 characters. No other field is allowed |
+| `token` | string | yes | 1 to 32,000 characters |
+| `review` | boolean | no | As in `/v1/ask`. It is not part of the token, so it is chosen again with each retry. No other field is allowed |
 
 **What happens** ([ADR 0029](adr/0029-user-retry-with-a-signed-token.md)):
 - The same question, with the same hint, is asked of the same source again.
@@ -309,9 +319,9 @@ The response is `application/x-ndjson`: one JSON object per line, sent as it hap
 | Field | Meaning |
 |---|---|
 | `stage`, `decision` | What happened (next table) |
-| `next` | What the agent does now: `link` (pick tables), `generate` (write SQL), `check`, `run` or `answer`. `null` after a refused or failed query: the agent either lets the model try again or stops |
+| `next` | What the agent does now: `link` (pick tables), `generate` (write SQL), `check`, `run`, `review` or `answer`. `null` after a refused or failed query: the agent either lets the model try again or stops |
 | `attempt` | The number of the query attempt, from 1 |
-| `purpose`, `model` | For a model call: `link`, `generate` or `repair`, and the model's ID |
+| `purpose`, `model` | For a model call: `link`, `generate`, `repair` or `review`, and the model's ID |
 | `reason`, `detail` | Why, for example the rejection reason or the database's error |
 | `sql` | The SQL that was judged or run |
 | `row_count`, `duration_ms` | How many rows, how long |
@@ -325,6 +335,7 @@ The response is `application/x-ndjson`: one JSON object per line, sent as it hap
 | `cost` | `rejected` (over the cost limit, did not run) |
 | `execute` | `succeeded`, `failed` |
 | `route` | `filtered` (the data policy ruled out some models), or a move from [the table above](#the-model-chain-in-route) |
+| `review` | `accept`, `reject`, `not_reviewed`, or `kept_first` (the first answer is returned: its rewrite failed or repeated it). `reason` holds the reviewer's reason; `detail` says whether it saw rows |
 
 ## Errors
 
@@ -332,7 +343,7 @@ An HTTP error means the request could not be answered at all. A rejected or fail
 
 | Status | When | What to do |
 |---|---|---|
-| 400 | The retry token is changed, foreign, malformed or expired | Ask again with `/v1/ask` |
+| 400 | The retry token is changed, foreign, malformed or expired; or `review` is `true` and no reviewer model is configured | Ask again with `/v1/ask`; or leave `review` out |
 | 404 | No source has that name | Check `/v1/sources` |
 | 409 | The safety check refused the source, or its semantic files no longer match the database, or no model in the chain may receive the source | The detail says which. The server's operator fixes the role or reruns `init`, then restarts the server |
 | 422 | The body is not valid: a missing or overlong field, or a field that is not allowed | Send only the documented fields |
@@ -397,5 +408,5 @@ Every endpoint has a command line equivalent that does not need the server:
 | API | Command line |
 |---|---|
 | `GET /v1/sources` | `sqlwarden doctor` |
-| `POST /v1/ask` | `sqlwarden ask <source> "<question>" [--evidence "<hint>"]` |
-| `POST /v1/retry` | `sqlwarden retry <token>`. The command line needs `SQLWARDEN_RETRY_KEY`, the key that signed the token |
+| `POST /v1/ask` | `sqlwarden ask <source> "<question>" [--evidence "<hint>"] [--review \| --no-review]` |
+| `POST /v1/retry` | `sqlwarden retry <token> [--review \| --no-review]`. The command line needs `SQLWARDEN_RETRY_KEY`, the key that signed the token |

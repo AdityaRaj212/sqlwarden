@@ -1908,3 +1908,83 @@ No measurable difference from no hints, as with keyword search. Every question w
 entries. Before this run, two questions were run live and the hint's rank matched the search
 test's for the same model (first, both times). The run and that check used about $0.35 of
 OpenRouter credit, embeddings included.
+
+## M11: Reviewer
+
+### Reviewer trial
+
+ADR 0033's trial, run on 2026-12-21 with `scripts/review_trial.py` (results in
+`runs/m11/review-trial/`). Each candidate of [ADR 0038](adr/0038-version-1s-chain-stays-the-default.md),
+with the settings measured in M9 (reasoning on high, 8,192 output tokens), reviewed the answers
+of run A (M10, version 1's setup) that returned rows: 145 of 150, 101 right and 44 wrong. Run A
+saved its SQL but not its rows, so each query ran again through the safety pipeline on the same
+read-only role; all 145 returned the same number of rows as in run A. The prompts are the
+agent's own (`sqlwarden.reviewer`), with rows shown, as for any public source: 5,723 characters
+on average, 17,909 at most. Nothing was written to the audit log.
+
+The rule, from ADR 0033: the larger difference, wrong answers rejected minus right answers
+rejected, wins; if neither is above zero, the reviewer is not run further. ADR 0033 does not
+cover a tie; before the trial ran, a tie was set to go to the cheaper model. An unreadable reply
+rejects nothing, as in the agent, where it means "not reviewed".
+
+| Candidate | Wrong rejected (of 44) | Right rejected (of 101) | Difference | Unreadable | Mean / p95 time | Cost |
+|---|---|---|---|---|---|---|
+| **Kimi K2.5, reasoning** | 10 | 4 | **+6** | 1 | 28.0 s / 55.4 s | $1.49 |
+| GPT-OSS 120B, reasoning | 9 | 11 | −2 | 6 | 17.3 s / 40.2 s | $0.26 |
+
+**Kimi K2.5 becomes the reviewer.** GPT-OSS 120B would have sent back more right answers than
+wrong ones. Every unreadable reply had used all 8,192 output tokens while reasoning, so it held
+no verdict. The trial cost $1.75 of AWS credit, at the prices recorded in M9 (GPT-OSS 120B's from third-party listings, not yet confirmed on AWS's page).
+
+**A fault found by the trial.** The first verdict reader matched JSON objects with a pattern that
+failed on braces inside a string; one reply quoted a mana cost, `'{0}'`. The reader now uses a
+JSON decoder (`sqlwarden.reviewer`, with that reply as a test). `review_trial.py --reread` read the
+replies recorded as unreadable again with the fixed reader: one changed (GPT-OSS, question 71,
+`accept`); the six left were cut at the output limit. The table counts after the re-read.
+
+A rejection here is not yet a caught answer: in the agent it starts one rewrite, which may or may
+not be right. Run D measures that.
+
+### Run D
+
+Run on 2026-12-21 and 2026-12-22 with `scripts/evaluate.py --harness agent --hints retrieved`
+(results in `runs/m11/run-d-review/`): the setup of the hybrid run (M10) with the reviewer on,
+Kimi K2.5 with reasoning, rows shown, and the request limits at 10 calls. Nothing else changed.
+The hybrid run used at most 7 calls on any question and no request stopped at a limit, so the
+higher limits only make room for the review.
+
+| Run | Correct of 150 |
+|---|---|
+| Hybrid run (M10), reviewer off | 100 |
+| **Run D, reviewer on** | **103** |
+
+`scripts/compare_runs.py`: both right on 91, only the hybrid run on 9, only run D on 12, neither
+on 38. **No measurable difference (p = 0.66).** The two counts differ by 3, which is not more
+than 3, so ADR 0026's rule takes no second look. **By ADR 0033's rule the reviewer stays off by
+default.**
+
+What the reviewer did, judged on the first answer it reviewed:
+
+| | First answer right | First answer wrong |
+|---|---|---|
+| Accepted | 95 | 33 |
+| Rejected | 6 | 7 |
+
+- 144 questions reached the reviewer. 3 replies could not be read (each cut at the output limit),
+  so those answers were returned marked "not reviewed". 6 questions had no result to review.
+- **Wrong answers caught: 1** (question 364). **Right answers spoiled: 1** (question 141). The
+  other differences between the two runs come from questions the reviewer accepted, so they are
+  run-to-run variation, not the reviewer.
+- **Most rejections led to nothing.** Of the 13 rejections, only 5 produced new SQL that ran:
+  the rewrite is one attempt with no repair (ADR 0033), and 7 of them failed (5 refused by the
+  safety checks, for functions such as `REGEXP_LIKE` and `UNNEST`, 1 unparseable, 1 database
+  error) and 1 repeated its query. The first answer was then returned with a warning, as
+  designed. Of the 5 that ran, 3 were accepted (one turned wrong into right, one stayed right,
+  one stayed wrong) and 2 were rejected again (one turned right into wrong).
+- The trial's rejection rates held: 7 of 40 wrong answers rejected here against 10 of 44 in the
+  trial, 6 of 101 right answers against 4 of 101.
+
+**Cost and time.** The reviewer made 149 calls: 250,440 input and 469,309 output tokens, about
+$1.56 of AWS credit at the prices recorded in M9. The chain cost about $0.44 on OpenRouter. The
+mean time per question rose from 20.5 s to 49.6 s, and the slowest 5% from 62 s to 116 s; each
+review took 29 s on average.

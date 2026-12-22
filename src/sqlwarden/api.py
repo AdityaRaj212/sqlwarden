@@ -42,7 +42,7 @@ from typing import Any, Literal
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from sqlwarden.answer import Answer, SourceNotAllowed
 from sqlwarden.audit import AuditUnavailable
@@ -55,7 +55,15 @@ from sqlwarden.providers import create_provider
 from sqlwarden.providers.base import Provider, ProviderError, ProviderUnavailable
 from sqlwarden.retry import KEY_ENV, InvalidToken, Signer, signer_from_environment
 from sqlwarden.router import RetryOf
-from sqlwarden.service import Job, Service, UnknownSource, notes, outcome, shown_sql
+from sqlwarden.service import (
+    Job,
+    ReviewNotConfigured,
+    Service,
+    UnknownSource,
+    notes,
+    outcome,
+    shown_sql,
+)
 from sqlwarden.service import cell as cell  # re-exported: it lived here before service.py
 
 MAX_QUESTION_CHARS = 2_000
@@ -70,12 +78,16 @@ class AskRequest(BaseModel):
     source: str = Field(min_length=1, max_length=200)
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
     evidence: str | None = Field(None, max_length=MAX_QUESTION_CHARS)
+    # The one setting a request may choose (F33): have a second model check the answer.
+    # Leaving it out keeps the configured default.
+    review: StrictBool | None = None
 
 
 class RetryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     token: str = Field(min_length=1, max_length=MAX_TOKEN_CHARS)
+    review: StrictBool | None = None  # not in the token: the person may choose again
 
 
 class Reason(BaseModel):
@@ -105,6 +117,16 @@ class AttemptOut(BaseModel):
     problem: str | None
 
 
+class ReviewOut(BaseModel):
+    """What the reviewer said about the answer returned (ADR 0033). `accepted` is one
+    model's opinion, not proof that the answer is right."""
+
+    status: Literal["accepted", "rejected", "not_reviewed"]
+    detail: str  # the reviewer's reason, or why there was no verdict
+    rows_shown: bool  # whether the reviewer saw result rows
+    verdicts: list[str]  # accept or reject, in order
+
+
 class AskResponse(BaseModel):
     request_id: uuid.UUID
     source: str
@@ -119,11 +141,12 @@ class AskResponse(BaseModel):
     rejection: Reason | None
     failure: Failure | None
     stop: Reason | None
-    attempts: list[AttemptOut]  # every attempt before the final one
+    attempts: list[AttemptOut]  # every attempt except the one returned, in order
     route: list[RouteMove]
     linking: LinkingOut | None
     notes: list[str]
     knowledge: list[str]  # headings of the knowledge entries given to the model
+    review: ReviewOut | None  # None: the reviewer is off
     retry_of: uuid.UUID | None  # the request this one retried
     retry_token: str  # send to POST /v1/retry to ask again on the next model
 
@@ -135,6 +158,8 @@ class SourceStatus(BaseModel):
     tables: list[str]
     problems: list[str]
     warnings: list[str]
+    reviewer: bool  # a request may ask for the reviewer on this source
+    review_by_default: bool
 
 
 _NDJSON: dict[int | str, dict[str, Any]] = {
@@ -180,6 +205,8 @@ def create_app(
                 tables=list(c.source.tables),
                 problems=c.messages("refuse"),
                 warnings=c.messages("warn"),
+                reviewer=service.reviewer_available(c.source),
+                review_by_default=service.config.agent.review,
             )
             for c in service.sources()
         ]
@@ -202,7 +229,7 @@ def create_app(
         return stream(retried(request))
 
     def asked(request: AskRequest) -> Job:
-        return job(request.source, request.question, request.evidence, None)
+        return job(request.source, request.question, request.evidence, None, request.review)
 
     def retried(request: RetryRequest) -> Job:
         try:
@@ -210,11 +237,19 @@ def create_app(
         except InvalidToken as exc:
             raise HTTPException(400, str(exc)) from exc
         earlier = RetryOf(token.request_id, token.model_id)
-        return job(token.source, token.question, token.evidence, earlier)
+        return job(token.source, token.question, token.evidence, earlier, request.review)
 
-    def job(name: str, question: str, evidence: str | None, retry: RetryOf | None) -> Job:
+    def job(
+        name: str,
+        question: str,
+        evidence: str | None,
+        retry: RetryOf | None,
+        review: bool | None,
+    ) -> Job:
         try:
-            return service.job(name, question, evidence, retry)
+            return service.job(name, question, evidence, retry, review)
+        except ReviewNotConfigured as exc:
+            raise HTTPException(400, str(exc)) from exc
         except UnknownSource as exc:
             raise HTTPException(404, str(exc)) from exc
         except SourceRefused as exc:
@@ -296,8 +331,7 @@ def _response(r: Answer, retry_token: str) -> AskResponse:
         failure=Failure(kind=r.failure.kind, message=r.failure.message) if r.failure else None,
         stop=Reason(reason=r.stop_reason, detail=r.stop_detail) if r.stop_reason else None,
         attempts=[
-            AttemptOut(sql=a.sql_executed or a.sql_original, problem=_problem(a))
-            for a in r.attempts[:-1]
+            AttemptOut(sql=a.sql_executed or a.sql_original, problem=_problem(a)) for a in r.others
         ],
         route=[
             RouteMove(model=n.model_id, action=n.action, reason=n.reason, detail=n.detail or None)
@@ -308,8 +342,18 @@ def _response(r: Answer, retry_token: str) -> AskResponse:
         else None,
         notes=notes(r),
         knowledge=list(r.knowledge),
+        review=_review(r),
         retry_of=r.retry_of,
         retry_token=retry_token,
+    )
+
+
+def _review(r: Answer) -> ReviewOut | None:
+    if r.review is None:
+        return None
+    v = r.review
+    return ReviewOut(
+        status=v.status, detail=v.detail, rows_shown=v.rows_shown, verdicts=list(v.verdicts)
     )
 
 

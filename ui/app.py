@@ -76,6 +76,17 @@ PHASES = {
     "generate": ("Write SQL", "The model writes one query. It has no access to the database."),
     "check": ("Check", "The SQL is parsed. Only a single query on allowed tables may pass."),
     "run": ("Run", "PostgreSQL estimates the cost, then runs it read-only with a time limit."),
+    # Shown only when a review happened or is happening: the reviewer is off by default.
+    "review": (
+        "Review",
+        "Another model reads the SQL and its first rows. It may send it back once.",
+    ),
+}
+REVIEWS = {  # a review step's decision: icon and words
+    "accept": ("done", "The reviewer found no mistake"),
+    "reject": ("declined", "The reviewer objected, so the model gets its reason"),
+    "kept_first": ("declined", "Kept the first answer: the second try was not better"),
+    "not_reviewed": ("pointless", "Not reviewed"),
 }
 MOVES = {  # along the model chain
     "filtered": "The data policy ruled out some models",
@@ -184,9 +195,18 @@ def table(columns: list[str], rows: list[list[Any]]) -> pd.DataFrame:
 
 
 def keep_inputs() -> None:
-    """Hold the source, question and hint while their controls are disabled."""
-    for key in ("source", "question", "hint"):
-        st.session_state[key] = st.session_state[key]
+    """Hold the source, question, hint and reviewer choice while their controls are
+    disabled."""
+    for key in ("source", "question", "hint", "review"):
+        if key in st.session_state:
+            st.session_state[key] = st.session_state[key]
+
+
+def with_review_choice(body: dict[str, Any]) -> dict[str, Any]:
+    """The person's reviewer choice, sent only when the page offered one (F33)."""
+    if "review" in st.session_state:
+        body["review"] = bool(st.session_state.review)
+    return body
 
 
 def queue_question() -> None:
@@ -195,12 +215,12 @@ def queue_question() -> None:
     if hint := st.session_state.hint.strip():
         body["evidence"] = hint
     if body["question"]:
-        st.session_state.pending = ("/v1/ask/stream", body, body["question"])
+        st.session_state.pending = ("/v1/ask/stream", with_review_choice(body), body["question"])
 
 
 def queue_retry(token: str, question: str) -> None:
     keep_inputs()
-    st.session_state.pending = ("/v1/retry/stream", {"token": token}, question)
+    st.session_state.pending = ("/v1/retry/stream", with_review_choice({"token": token}), question)
 
 
 def fill_question(text: str) -> None:
@@ -242,8 +262,10 @@ def phase_states(steps: list[dict[str, Any]], running: bool) -> dict[str, str]:
                 states["log"] = "done"
             case "link", _:
                 states["link"] = "done"
-            case "model", "ok" if step["purpose"] != "link":
+            case "model", "ok" if step["purpose"] in ("generate", "repair"):
                 states |= {"generate": "done", "check": "waiting", "run": "waiting"}
+            case "review", decision:
+                states["review"] = REVIEWS.get(decision, ("pointless", ""))[0]
             case "allowlist", decision:
                 states["check"] = "done" if decision == "accepted" else "failed"
             case (("cost" | "execute"), decision):
@@ -266,7 +288,9 @@ def final_states(answer: dict[str, Any], steps: list[dict[str, Any]]) -> dict[st
 
 
 def show_phases(states: dict[str, str]) -> None:
-    for column, (phase, (name, _)) in zip(st.columns(len(PHASES)), PHASES.items(), strict=True):
+    shown = [(p, name) for p, (name, _) in PHASES.items()
+             if p != "review" or states[p] != "waiting"]  # fmt: skip
+    for column, (phase, name) in zip(st.columns(len(shown)), shown, strict=True):
         column.markdown(f"{ICONS[states[phase]]} {name}")
 
 
@@ -278,6 +302,8 @@ def step_title(step: dict[str, Any]) -> str | None:
         case "model", "ok":
             if step["purpose"] == "link":
                 return None  # the link step that follows says what was picked
+            if step["purpose"] == "review":
+                return f"{ICONS['done']} The reviewer model read the SQL and its result"
             again = " again" if step["purpose"] == "repair" else ""
             return f"{ICONS['done']} The model wrote SQL{again}"
         case "model", _:
@@ -300,6 +326,9 @@ def step_title(step: dict[str, Any]) -> str | None:
             return f"{ICONS['waiting']} {MOVES.get(move, 'The model chain moved on')}"
         case "knowledge", "found":
             return f"{ICONS['done']} Found business knowledge for the question"
+        case "review", decision if decision in REVIEWS:
+            icon, words = REVIEWS[decision]
+            return f"{ICONS[icon]} {words}"
     return None
 
 
@@ -371,6 +400,21 @@ def show_verdict(answer: dict[str, Any]) -> None:
             st.error("**Stopped at Write SQL: no query was tried.**")
     if reason:
         st.text(reason)
+    show_review(answer.get("review"))
+
+
+def show_review(review: dict[str, Any] | None) -> None:
+    """The reviewer's opinion. Its reason is another model's text, so it is plain text."""
+    if review is None:
+        return
+    match review["status"]:
+        case "accepted":
+            st.caption("A reviewer model found no mistake. That is an opinion, not a proof.")
+        case "rejected":
+            st.warning("**A reviewer model doubts this answer.** Its reason:")
+        case _:
+            st.caption("Not reviewed:")
+    st.text(review["detail"])
 
 
 def show_outcome(answer: dict[str, Any]) -> None:
@@ -418,7 +462,7 @@ def show_answer(answer: dict[str, Any], question: str, steps: list[dict[str, Any
     with result:
         show_outcome(answer)
         if tries := len(answer["attempts"]):
-            st.caption(f"Earlier attempts that did not work: {tries}. See Step by step.")
+            st.caption(f"Other attempts: {tries}. See Step by step.")
     with story:
         for step in steps:
             show_step(step)
@@ -482,6 +526,19 @@ def main() -> None:
         "Hint (optional)", key="hint", max_chars=MAX_CHARS, disabled=busy,
         help="Something the question alone does not say, such as what a status code means.",
     )  # fmt: skip
+    chosen = usable[state.source]
+    if chosen.get("reviewer"):
+        # Set through Session State, not `value=`: keep_inputs also writes this key, and
+        # Streamlit warns when a widget gets both.
+        state.setdefault("review", bool(chosen.get("review_by_default")))
+        st.checkbox(
+            "Have a second model check this answer", key="review", disabled=busy,
+            help="Slower: a reviewer model reads the SQL and, for a public database, the first "
+            "rows, and may send the query back once. It is off by default because it made no "
+            "measurable difference on our benchmark.",
+        )  # fmt: skip
+    else:
+        state.pop("review", None)  # nothing to choose for this source
     st.button("Ask", key="ask", type="primary", on_click=queue_question, disabled=busy)
 
     if busy:

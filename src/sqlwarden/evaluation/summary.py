@@ -71,6 +71,26 @@ def summarize(records: Iterable[Mapping[str, Any]], question_ids: Sequence[int])
             for c in r.get("calls") or ()
             if c.get("input_tokens")
         ),
+        "review": _review(finished),
+    }
+
+
+def _review(records: list[Mapping[str, Any]]) -> dict[str, int] | None:
+    """The reviewer's effect (ADR 0033): wrong answers it caught and right ones it spoiled,
+    each judged against the answer it first reviewed. None when it was off."""
+    reviewed = [r for r in records if r.get("review")]
+    if not reviewed:
+        return None
+    before = [r["reviewed_outcome"] == "correct" for r in reviewed]
+    after = [bool(r["correct"]) for r in reviewed]
+    return {
+        "questions": len(reviewed),
+        "first_accepted": sum(r["review"]["verdicts"][:1] == ["accept"] for r in reviewed),
+        "first_rejected": sum(r["review"]["verdicts"][:1] == ["reject"] for r in reviewed),
+        "not_reviewed": sum(not r["review"]["verdicts"] for r in reviewed),
+        "returned_with_doubt": sum(r["review"]["status"] == "rejected" for r in reviewed),
+        "wrong_caught": sum(not b and a for b, a in zip(before, after, strict=True)),
+        "right_spoiled": sum(b and not a for b, a in zip(before, after, strict=True)),
     }
 
 

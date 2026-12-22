@@ -71,6 +71,14 @@ class EmbeddingConfig(_Strict):
         return os.environ.get(self.api_key_env) if self.api_key_env else None
 
 
+class ReviewConfig(_Strict):
+    """The reviewer (ADR 0033): one of `models`, not necessarily in the chain. It sees the
+    question, the SQL and, if the source allows it, a few result rows, so the source's data
+    policy decides whether it may be used, as for the chat chain (S21)."""
+
+    model: str
+
+
 class Limits(_Strict):
     """Per-source execution limits (ADR 0008).
 
@@ -112,6 +120,9 @@ class DataSourceConfig(_Strict):
     # Open to MCP clients (ADR 0031). Off by default, whatever the data policy: the rows
     # then go to the client's own model, which this file's policy does not control.
     mcp: bool = False
+    # Whether the reviewer may see the first result rows (ADR 0033). None: yes for public
+    # sources, no for private ones (S33).
+    review_rows: bool | None = None
     limits: Limits = Limits()
 
     @model_validator(mode="after")
@@ -171,20 +182,24 @@ class AgentSettings(_Strict):
     knowledge_search: Literal["keyword", "hybrid"] = "hybrid"
     # At most this many entries: 5, chosen by the M10 search test (ADR 0032, verification).
     knowledge_entries: int = Field(5, ge=1, le=10)
+    # Check each answer with the `review` model, with one extra round (ADR 0033). Off until
+    # a run shows it measurably helps (ADR 0026's rule).
+    review: bool = False
 
 
 class RoutingSettings(_Strict):
     """Per-request limits and the cool-down of design 5.3 (F15, S17).
 
-    Chosen by reasoning, not measured: 8 calls allow linking plus three attempts on each
-    of two models, with a retry; 3 paid calls are one model's attempts; 300 s is about
+    Chosen by reasoning, not measured: 10 calls allow linking, three attempts on each of
+    two models, and the reviewer's review, rewrite and second review (design-v2 section 6);
+    the paid limit is the same, as every model may be paid; 300 s is about
     six times the 90th percentile of the local agent's model time per question in M4b
     (47.0 s, docs/verification.md). The deadline is checked before each call, so a call already
     running finishes within its own timeout. None switches the deadline off (evaluation).
     """
 
-    max_model_calls: int = Field(8, ge=1)
-    max_paid_calls: int = Field(3, ge=0)
+    max_model_calls: int = Field(10, ge=1)
+    max_paid_calls: int = Field(10, ge=0)
     deadline_seconds: float | None = Field(300.0, gt=0)
     cool_down_seconds: float = Field(60.0, ge=0)  # unless the provider says how long
 
@@ -197,6 +212,7 @@ class Config(_Strict):
     agent: AgentSettings = AgentSettings()
     routing: RoutingSettings = RoutingSettings()
     embedding: EmbeddingConfig | None = None  # hybrid knowledge search (ADR 0040)
+    review: ReviewConfig | None = None  # the reviewer model (ADR 0033)
     # Where <source>.generated.yaml and <source>.overrides.yaml are; relative paths are
     # relative to the configuration file.
     semantic_dir: Path = Path("semantic")
@@ -215,6 +231,10 @@ class Config(_Strict):
         names = [s.name for s in self.data_sources]
         if len(set(names)) != len(names):
             raise ValueError("data source names must be unique")
+        if self.review is not None and self.review.model not in model_ids:
+            raise ValueError(f"review.model names an unknown model: {self.review.model!r}")
+        if self.agent.review and self.review is None:
+            raise ValueError("agent.review needs a review section naming the reviewer model")
         return self
 
     def config_hash(self) -> str:
@@ -246,6 +266,20 @@ class Config(_Strict):
         the same rule as for the chat chain. None means keyword search only."""
         embedding = self.embedding
         return embedding if embedding and self._allows(source, embedding.data_use) else None
+
+    def reviewer_for(self, source: DataSourceConfig) -> ModelConfig | None:
+        """The reviewer model, if there is one and the source's policy allows it (S21)."""
+        if self.review is None:
+            return None
+        model = self.model(self.review.model)
+        return model if self._allows(source, model.data_use) else None
+
+    @staticmethod
+    def review_rows_allowed(source: DataSourceConfig) -> bool:
+        """Whether the reviewer may see result rows: the source's setting, or its policy."""
+        if source.review_rows is not None:
+            return source.review_rows
+        return source.data_policy == "public"
 
     @staticmethod
     def _allows(source: DataSourceConfig, data_use: str) -> bool:

@@ -40,7 +40,7 @@ flowchart TD
 
 **What does not change:**
 - Every query passes all the safety layers through the one `run_query` entry point. No agent gets a database connection.
-- A request cannot choose a connection, a model, a policy or a limit (F18, S15).
+- A request cannot choose a connection, a model, a policy or a limit (F18, S15). It may only switch the configured reviewer on or off (F33).
 - There is no sign-in ([ADR 0015](adr/0015-onboarding-and-no-authentication.md)). sqlwarden stays on the owner's machine.
 
 ## 3. Functional requirements
@@ -54,6 +54,7 @@ flowchart TD
 | F24 | **Reviewer agent.** After a query runs, a separate model call checks whether the SQL answers the question. It can accept, or send the SQL back once with a reason. If doubt remains, the answer is returned with a warning. It sees the question, the SQL, the column names, the row count and the first few rows. A setting per database controls whether it sees rows: on for public databases, off for private ones until the operator allows it. |
 | F26 | **Every addition can be switched off** and is measured on its own. [ADR 0018](adr/0018-comparing-evaluation-runs.md)'s rule decides the default: no measured gain means off. |
 | F27 | **Audit.** The log records what was retrieved, the reviewer's verdict and whether it saw rows, and whether the request came through MCP. |
+| F33 | **The reviewer chosen per question.** *Added by the owner on 2026-12-22.* The person asking may switch the reviewer on or off for one question, on the page, in the API and on the command line; the configuration gives the default. MCP requests use the default. The choice cannot name a model or get round the data policy, the rows setting or the limits ([ADR 0041](adr/0041-the-reviewer-chosen-per-question.md)). |
 | F32 | **Models on Amazon Bedrock, measured.** Bedrock models are measured on the tuning questions against version 1's models. *Changed by the owner on 2026-12-20:* version 1's chain was more accurate, so it stays the default, and Bedrock models stay available in configuration ([ADR 0038](adr/0038-version-1s-chain-stays-the-default.md)). |
 
 All are Must.

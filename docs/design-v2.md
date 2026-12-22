@@ -128,6 +128,10 @@ It replies with `accept` or `reject` and one short reason. What happens next:
 
 **Which model reviews.** `review.model` names one of the configured models. If the source's policy blocks it, there is no review (S21). The first candidate is the model that did not write the SQL, because different models make different mistakes: in M7, Gemini alone and the default chain were each right on about 70% of the questions, but at least one of them was right on 83% (292 of 350).
 
+**Measured.** On BIRD's tuning questions the reviewer made no measurable difference, so it ships off by default ([verification](verification.md#run-d)).
+
+**Chosen per question** ([ADR 0041](adr/0041-the-reviewer-chosen-per-question.md)). `agent.review` is the default; a request to the API, the command line or the page may choose `review: true` or `false`. It cannot choose the reviewer model, show rows the source does not allow, or pass the data policy or the limits. MCP requests always use the default.
+
 ## 5. MCP server ([ADR 0031](adr/0031-mcp-server-over-standard-input-and-output.md))
 
 `sqlwarden mcp --config sqlwarden.yaml`. The client starts it and talks to it over standard input and output. Nothing listens on the network.

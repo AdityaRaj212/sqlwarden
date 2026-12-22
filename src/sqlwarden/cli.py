@@ -82,6 +82,7 @@ from sqlwarden.semantic import (
     write_generated,
     write_values,
 )
+from sqlwarden.service import ReviewNotConfigured, settings_for
 
 MAX_ROWS_SHOWN = 50
 LOOPBACK = ("127.0.0.1", "::1", "localhost")
@@ -111,6 +112,13 @@ def main(
     setup_parser = commands.add_parser("audit-setup", help="create the audit tables and role")
     retry_parser = commands.add_parser("retry", help="ask again on the next model")
     retry_parser.add_argument("token", help="the retry token printed by ask")
+    for chooser in (ask_parser, retry_parser):
+        chooser.add_argument(
+            "--review",
+            action=argparse.BooleanOptionalAction,
+            default=None,
+            help="have a second model check the answer; default: the configuration's",
+        )
     serve_parser = commands.add_parser("serve", help="start the HTTP API")
     serve_parser.add_argument("--host", default="127.0.0.1", help="default: 127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8000, help="default: 8000")
@@ -148,9 +156,12 @@ def main(
             token = signer.read(args.token)
             earlier = RetryOf(token.request_id, token.model_id)
             return _ask(
-                config, token.source, token.question, token.evidence, provider_factory, earlier
-            )
-        return _ask(config, args.source, args.question, args.evidence, provider_factory)
+                config, token.source, token.question, token.evidence, provider_factory, earlier,
+                args.review,
+            )  # fmt: skip
+        return _ask(
+            config, args.source, args.question, args.evidence, provider_factory, review=args.review
+        )
     except AuditUnavailable as exc:
         print(f"error: {exc}. Nothing runs without the audit log.", file=sys.stderr)
         return 2
@@ -159,6 +170,7 @@ def main(
         SourceNotAllowed,
         SourceRefused,
         InvalidToken,
+        ReviewNotConfigured,
         SchemaError,
         ProviderError,
         DatabaseUnavailable,
@@ -302,9 +314,11 @@ def _ask(
     evidence: str | None,
     provider_factory: Callable[[ModelConfig], Provider],
     retry: RetryOf | None = None,
+    review: bool | None = None,
 ) -> int:
     source = config.data_source(source_name)
     check_source_allowed(config, source)
+    settings = settings_for(config, review)
     signer = _signer()
     router = Router(config, provider_factory)
     with PostgresAuditLog(config.audit.dsn()) as audit:
@@ -314,7 +328,10 @@ def _ask(
         with connect(source.dsn()) as conn:
             _check_role(conn, config, source.name)
             check_catalog(conn, layer)
-        result = answer(config, source.name, question, router, audit, layer, evidence, retry=retry)
+        result = answer(
+            config, source.name, question, router, audit, layer, evidence, retry=retry,
+            settings=settings,
+        )  # fmt: skip
     _print_answer(result)
     if signer is None:
         print(f"note: set {KEY_ENV} to get a retry token", file=sys.stderr)
@@ -365,8 +382,12 @@ def _print_answer(r: Answer) -> None:
         print("note: a reply reached the output limit and may be cut short")
     if r.context_dropped:
         print(f"note: left out to fit the model's context: {', '.join(r.context_dropped)}")
-    for number, attempt in enumerate(r.attempts[:-1], start=1):
-        print(f"attempt {number}: {_attempt_problem(attempt)}")
+    for number, attempt in enumerate(r.attempts, start=1):
+        if attempt is not r.final:
+            print(f"attempt {number}: {_attempt_problem(attempt)}")
+    if r.review is not None:
+        verdicts = ", then ".join(r.review.verdicts) or "no verdict"
+        print(f"review: {r.review.status.replace('_', ' ')} ({verdicts}): {r.review.detail}")
     if r.final is None:
         print(f"stopped before any attempt ({r.stop_reason}): {r.stop_detail}")
         return

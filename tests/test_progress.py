@@ -20,9 +20,9 @@ def call(purpose: str, outcome: str = "ok") -> LlmCallRecord:
     return LlmCallRecord(ID, uuid4(), purpose, "m", "free", outcome)
 
 
-def steps(*records: Record, linking: bool = True) -> list[Step]:
+def steps(*records: Record, linking: bool = True, review: bool = False) -> list[Step]:
     seen: list[Step] = []
-    log = ProgressLog(RecordingAudit(), seen.append, linking)
+    log = ProgressLog(RecordingAudit(), seen.append, linking, review)
     for record in records:
         log.write(record)
     return seen
@@ -75,3 +75,16 @@ def test_the_knowledge_search_does_not_change_what_comes_next() -> None:
     got = steps(REQUEST, event("knowledge", "found", detail="entries: A"))
     assert [s.next for s in got] == ["link", "link"]
     assert steps(REQUEST, event("knowledge", "none"), linking=False)[1].next == "generate"
+
+
+def test_with_the_reviewer_rows_are_followed_by_a_review() -> None:  # ADR 0033
+    ran = (event("allowlist", "accepted"), event("execute", "succeeded"))
+    assert [s.next for s in steps(*ran)] == ["run", "answer"]
+    got = steps(*ran, call("review"), event("review", "accept"), review=True)
+    assert [s.next for s in got] == ["run", "review", "review", "answer"]
+    rejected = steps(call("review"), event("review", "reject"), review=True)
+    assert [s.next for s in rejected] == ["review", "generate"]
+    failed = steps(call("review", "unavailable"), event("review", "not_reviewed"), review=True)
+    assert [s.next for s in failed] == ["answer", "answer"]
+    assert steps(event("review", "kept_first"), review=True)[0].next == "answer"
+    assert got[2].purpose == "review"

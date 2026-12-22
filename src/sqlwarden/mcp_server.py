@@ -79,6 +79,12 @@ class Reason(BaseModel):
     detail: str | None
 
 
+class ReviewResult(BaseModel):
+    status: str = Field(description="accepted, rejected or not_reviewed")
+    detail: str = Field(description="the reviewer's reason, or why there was no verdict")
+    rows_shown: bool = Field(description="whether the reviewer model saw result rows")
+
+
 class AskResult(BaseModel):
     request_id: str
     outcome: str = Field(description="rows, rejected, failed or stopped")
@@ -93,6 +99,10 @@ class AskResult(BaseModel):
     warnings: list[str]
     knowledge: list[str] = Field(
         description="headings of the team's knowledge entries given to sqlwarden's model"
+    )
+    review: ReviewResult | None = Field(
+        description="a second model's check of the SQL; accepted is not proof it is right; "
+        "null when the reviewer is off"
     )
     about_rows: str
 
@@ -202,6 +212,11 @@ def _result(r: Answer) -> AskResult:
         stop=Reason(reason=r.stop_reason, detail=r.stop_detail) if r.stop_reason else None,
         warnings=warnings,
         knowledge=list(r.knowledge),
+        review=ReviewResult(
+            status=r.review.status, detail=r.review.detail, rows_shown=r.review.rows_shown
+        )
+        if r.review
+        else None,
         about_rows=ABOUT_ROWS,
     )
 

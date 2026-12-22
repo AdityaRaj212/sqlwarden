@@ -328,3 +328,53 @@ def test_audit_setup_uses_the_admin_dsn_and_the_configured_writer(
     monkeypatch.setenv("SQLWARDEN_AUDIT_ADMIN_DSN", audit_admin_dsn())
     assert main(["audit-setup", "--config", str(config)]) == 0
     assert f"{AUDIT_WRITER} may only INSERT" in capsys.readouterr().out
+
+
+def with_reviewer(config: Path) -> Path:
+    """A local reviewer model, configured and off by default."""
+    text = config.read_text().replace(
+        "chain:",
+        "  - id: reviewer\n    provider: ollama\n    model: r\n    data_use: local\nchain:",
+    )
+    config.write_text(text + "review:\n  model: reviewer\n")
+    return config
+
+
+def by_model(replies: dict[str, list[str]]) -> Callable[[ModelConfig], Provider]:
+    return lambda config: FakeProvider(list(replies.get(config.id, [])), model_id=config.id)
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_ask_can_switch_the_reviewer_on(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    config = with_reviewer(write_config(tmp_path))
+    init(config)
+    replies = {"local": ['["items"]', "SELECT name FROM items"],
+               "reviewer": ['{"verdict": "accept", "reason": "Every name."}']}  # fmt: skip
+    argv = ["ask", "test", "names?", "--review", "--config", str(config)]
+    assert main(argv, provider_factory=by_model(replies)) == 0
+    assert "review: accepted (accept): Every name." in capsys.readouterr().out
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_ask_without_the_flag_keeps_the_default(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = with_reviewer(write_config(tmp_path))
+    init(config)
+    replies = {"local": ['["items"]', "SELECT name FROM items"]}  # the reviewer is never asked
+    assert main(["ask", "test", "names?", "--config", str(config)], by_model(replies)) == 0
+    assert "review:" not in capsys.readouterr().out
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("envs")
+def test_ask_for_a_reviewer_that_is_not_configured(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = write_config(tmp_path)
+    init(config)
+    argv = ["ask", "test", "names?", "--review", "--config", str(config)]
+    assert main(argv, provider_factory=fake('["items"]', "SELECT 1")) == 2
+    assert "no reviewer is configured" in capsys.readouterr().err

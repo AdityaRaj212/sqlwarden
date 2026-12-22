@@ -2,8 +2,12 @@
 
 One shape for both, so the command line, the evaluation harness and later the API read
 the same fields: every model call, every attempt through the safety pipeline, and for
-the agent what linking chose. The final attempt is the answer; the earlier ones are
-the repairs that led to it.
+the agent what linking chose. The returned attempt is the answer: the last one, unless the
+reviewer rejected an answer and its rewrite failed or repeated it, which returns the first
+(ADR 0033). The others are the repairs and rewrites around it.
+
+Each attempt was written by one model call, in order: the calls for `generate` and `repair`
+line up with the attempts, which is how the answer knows which model wrote it.
 """
 
 import time
@@ -24,7 +28,8 @@ from sqlwarden.providers.base import (
 from sqlwarden.safety.allowlist import Rejected
 from sqlwarden.safety.pipeline import Attempt
 
-type Purpose = Literal["link", "generate", "repair"]
+type Purpose = Literal["link", "generate", "repair", "review"]
+type ReviewStatus = Literal["accepted", "rejected", "not_reviewed"]
 # Why the agent stopped without rows (None: it has rows, or it is the baseline's only try).
 type StopReason = Literal[
     "unsafe",
@@ -85,6 +90,17 @@ class Linking:
 
 
 @dataclass(frozen=True)
+class Review:
+    """What the reviewer said about the returned answer (ADR 0033)."""
+
+    status: ReviewStatus  # of the answer returned
+    detail: str  # the reviewer's reason, or why there was no verdict
+    rows_shown: bool  # whether the reviewer saw result rows (S33)
+    verdicts: tuple[str, ...] = ()  # "accept" or "reject", in order: at most two
+    reviewed: int = 0  # the attempt reviewed first, before any rewrite (for evaluation)
+
+
+@dataclass(frozen=True)
 class Answer:
     request_id: UUID
     data_source: str
@@ -101,10 +117,22 @@ class Answer:
     knowledge: tuple[str, ...] = ()  # headings of the knowledge entries found (ADR 0032)
     # Why hybrid search fell back to keywords, if an embedding call failed (ADR 0040)
     knowledge_fallback: str | None = None
+    review: Review | None = None  # None: the reviewer is off (ADR 0033)
+    returned: int | None = None  # the attempt returned, if not the last (ADR 0033)
 
     @property
     def final(self) -> Attempt | None:
-        return self.attempts[-1] if self.attempts else None
+        """The attempt returned (its name from version 1, when it was always the last)."""
+        return self.attempts[self._returned] if self.attempts else None
+
+    @property
+    def others(self) -> tuple[Attempt, ...]:
+        """Every attempt except the returned one, in order."""
+        return tuple(a for i, a in enumerate(self.attempts) if i != self._returned)
+
+    @property
+    def _returned(self) -> int:
+        return len(self.attempts) - 1 if self.returned is None else self.returned
 
     @property
     def result(self) -> QueryResult | None:
@@ -128,13 +156,25 @@ class Answer:
 
     @property
     def model_id(self) -> str:
+        """The model that wrote the returned SQL; before any SQL, the last one called."""
+        writer = self._writer()
+        if writer is not None:
+            return writer.model_id
         return self.calls[-1].model_id if self.calls else ""
 
     @property
     def model_reply(self) -> str | None:
-        """The last reply that contained SQL (not the linking reply)."""
-        sql_calls = [c for c in self.calls if c.purpose != "link"]
-        return sql_calls[-1].reply if sql_calls else None
+        """The reply that contained the returned SQL (not a linking or review reply)."""
+        writer = self._writer()
+        return writer.reply if writer is not None else None
+
+    def _writer(self) -> ModelCall | None:
+        sql_calls = [c for c in self.calls if c.purpose in ("generate", "repair")]
+        if not sql_calls:
+            return None
+        if not self.attempts or len(sql_calls) != len(self.attempts):
+            return sql_calls[-1]  # the baseline, or a call whose SQL never ran
+        return sql_calls[self._returned]
 
     @property
     def model_output_truncated(self) -> bool:

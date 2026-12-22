@@ -111,9 +111,10 @@ embedding:
 
 # Per-request limits and the cool-down (design 5.3, S17). These are the defaults.
 routing:
-  max_model_calls: 8                # every call counts, a failed one too
-  max_paid_calls: 7                 # a link call and 3 attempts on DeepSeek, then 3 on
-                                    # Gemini (ADR 0027); at most about $0.03 a request
+  max_model_calls: 10               # every call counts, a failed one too: a link call,
+                                    # 3 attempts on each of two models, and the reviewer's
+                                    # review, rewrite and second review (design-v2 section 6)
+  max_paid_calls: 10                # every model here is paid
   deadline_seconds: 300             # checked before each call
   cool_down_seconds: 60             # after a rate limit, unless the provider says how long
 
@@ -135,6 +136,8 @@ data_sources:
       - superhero
       - superpower
     data_policy: public             # BIRD is public benchmark data (CC BY-SA 4.0)
+    # review_rows: false            # never show this source's rows to the reviewer; unset:
+    #                               # shown for public sources, not for private ones (ADR 0033)
     # Columns never sampled and left out of the semantic files, as table.column:
     # exclude_columns: [superhero.full_name]
     # sample_values: false          # this source sends no sample values
@@ -166,6 +169,15 @@ agent:
   knowledge: true
   knowledge_search: hybrid          # keyword and embedding rankings merged; or: keyword
   knowledge_entries: 5              # the most entries shown per question (the search test chose 5)
+  # A second model checks each answer that returned rows and may send it back once (ADR
+  # 0033). Off by default: on BIRD it made no measurable difference (docs/verification.md,
+  # run D). To switch it on, also add the review section below.
+  review: false
+
+# The reviewer model: one of the models above, not necessarily in the chain. It sees the
+# SQL, the row count and, for public sources, the first 5 rows (docs/onboarding.md).
+# review:
+#   model: <a model id>
 
 # Nothing runs unless the audit log can be written (ADR 0009). This is the default:
 audit:

@@ -28,6 +28,7 @@ from sqlwarden.mcp_server import MAX_ROWS, build_server
 from sqlwarden.providers.base import ProviderUnavailable
 from sqlwarden.providers.fake import FakeProvider
 from tests.conftest import TEST_SCHEMA
+from tests.test_api import add_reviewer, scripted
 from tests.test_api import config_path as api_config_path  # noqa: F401 - used by name
 
 LINK = '["items"]'
@@ -268,3 +269,13 @@ def test_the_answer_lists_the_knowledge_entries_used(config_path: Path) -> None:
         {"name": "test", "question": "Which fruit names are there?"},
     )
     assert result.structured_content["knowledge"] == ["Fruit name"]
+
+
+@pytest.mark.db
+def test_the_answer_says_what_the_reviewer_found(config_path: Path) -> None:
+    add_reviewer(config_path)
+    replies = {"local": [LINK, NAMES], "reviewer": ['{"verdict": "accept", "reason": "Fine."}']}
+    srv = build_server(load_config(config_path), provider_factory=scripted(replies))
+    result = call(srv, "ask_database", {"name": "test", "question": "names?"})
+    review = result.structured_content["review"]
+    assert (review["status"], review["detail"], review["rows_shown"]) == ("accepted", "Fine.", True)

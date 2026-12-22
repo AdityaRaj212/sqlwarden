@@ -12,7 +12,7 @@ This guide sets up sqlwarden with Docker Compose and connects a PostgreSQL datab
 **What sqlwarden will and will not do:**
 - **It reads through a read-only role that you create.** sqlwarden prints the SQL; an administrator reviews and runs it. Nothing else is created on your server. Before serving a source, sqlwarden checks that role's privileges and refuses the source if the role can write, create, own anything, read a column you excluded, or reach the audit database (`doctor`).
 - **There is no authentication** ([ADR 0015](adr/0015-onboarding-and-no-authentication.md)). Anyone who can reach the API can ask questions of every usable source. The Compose file publishes it on this machine's loopback address (127.0.0.1) only. Do not publish it more widely.
-- **Your schema and question go to a hosted model.** Table and column names, descriptions and the question are sent to the models in the chain, through OpenRouter. Result rows are never sent.
+- **Your schema and question go to a hosted model.** Table and column names, descriptions and the question are sent to the models in the chain, through OpenRouter. Result rows are not sent to them; only the optional [reviewer](#the-reviewer-optional), if you switch it on, sees the first 5 rows of a public database.
 - **Sample values are sent too, by default.** `init` reads up to a few distinct values of suitable text columns, and they go into every prompt for that source ([ADR 0011](adr/0011-data-policy-and-sample-values.md)). To stop this for one source, set `sample_values: false` on it. To stop it for every source not marked public, set `sample_values: public_only`. Columns in `exclude_columns` are never sampled and never shown.
 - **Private data is refused with the default models.** They are labelled `may_train`, so a source marked `private` has no allowed model and is refused (see "Private data" below).
 - **An AI assistant can ask questions, if you allow it** (MCP, below). Its rows then go to the assistant's own model, which sqlwarden does not choose. Every source is closed to assistants until you open it.
@@ -107,6 +107,33 @@ For each question, sqlwarden searches the file and shows the model the best matc
 `sqlwarden doctor` says which method each source will use. For private data, point the `embedding` section at a local model, for example one served by Ollama, with `data_use: local`. Each note is embedded once and cached in `<source>.knowledge.vectors.json` beside the file; questions are embedded on each request and never written to disk.
 
 **Is it on?** Yes, `agent.knowledge` is on by default, by the project owner's decision ([ADR 0040](adr/0040-knowledge-on-with-hybrid-search.md)). On BIRD's tuning questions it made no measurable difference, with either search method (see [verification](verification.md#runs-a-b-and-c)). It is on because writing the file is itself the choice to use it: a source without a file is unaffected. Your own definitions may help more than BIRD's hints did; check the answers. Set `agent.knowledge: false` to turn it off.
+
+### The reviewer (optional)
+
+A query can run without errors and still answer the wrong question: the wrong join, filter or column. The reviewer is a second model call after a query returns rows. It reads the question, the SQL and the start of the result, and either accepts or sends the SQL back once with a reason ([ADR 0033](adr/0033-reviewer-with-one-extra-round.md)). It is **off by default**. To switch it on, name one of your `models` in a `review` section and set `agent.review`:
+
+```yaml
+review:
+  model: my-reviewer   # the id of one of your models; it need not be in the chain
+agent:
+  review: true
+```
+
+**Choosing per question.** With a `review` section, the person asking can choose for each question, whatever `agent.review` says: the demonstration page shows a checkbox, "Have a second model check this answer"; the API takes `"review": true` or `false` ([API reference](api.md#request)); the command line takes `--review` or `--no-review`. `agent.review` is only the default. Without a `review` section there is nothing to choose: the page shows no checkbox, and the API and command line refuse `review: true`. MCP clients always get the default, so an assistant cannot switch on a slower, costlier step by itself ([ADR 0041](adr/0041-the-reviewer-chosen-per-question.md)).
+
+**What it sees:** the question and any hint or knowledge entries, the descriptions of the tables the SQL read, the SQL that ran, the column names and the row count, and **the first 5 rows, each value cut to 40 characters**. Rows are shown for a source marked `public` and not for one marked `private`. Set `review_rows` on a source to choose yourself:
+
+```yaml
+data_sources:
+  - name: bookshop
+    review_rows: false   # never show this source's rows to the reviewer
+```
+
+Columns in `exclude_columns` never appear, because the read-only role cannot read them. Rows shown to the reviewer are not written to the audit log. The reviewer model is under the source's data policy, like the chat chain: a private source never sends anything to a `may_train` reviewer unless it has `allow_may_train`; without an allowed reviewer its answers come back "not reviewed".
+
+**What happens:** if it rejects an answer, the writer gets the reason and writes the query once more. The new query passes every safety check. If the reviewer rejects that one too, it is returned with a warning; if the new query fails or is the same, the first answer is returned with a warning; if it tries to write, the request stops. If the reviewer is unavailable, its reply is unreadable or the request's limits are reached, the answer is returned marked "not reviewed". The answer's `review` field and `notes` say which. A review costs one more model call per answer, or three when it rejects.
+
+**Measured:** on BIRD's tuning questions, with Kimi K2.5 as reviewer, it made no measurable difference: it caught one wrong answer, spoiled one right one, and the mean time per question rose from about 20 s to about 50 s ([verification](verification.md#run-d)). That is why it is off by default. It may do better where wrong answers are easier to spot from the rows.
 
 ## 6. Run the safety check
 

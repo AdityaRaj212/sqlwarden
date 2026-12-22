@@ -3,7 +3,14 @@
 import sys
 from pathlib import Path
 
-from sqlwarden.config import Config, DataSourceConfig, EmbeddingConfig, ModelConfig
+from sqlwarden.config import (
+    AgentSettings,
+    Config,
+    DataSourceConfig,
+    EmbeddingConfig,
+    ModelConfig,
+    ReviewConfig,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -25,3 +32,18 @@ def test_the_embedding_model_comes_with_the_chain(tmp_path: Path) -> None:
     assert harness_identity("agent", "none", config, chained=True)["embedding"] == (
         EMBEDDING.model_dump()
     )
+
+
+def test_the_reviewer_comes_with_the_chain_and_is_in_the_identity(tmp_path: Path) -> None:
+    reviewer = ModelConfig(id="r", provider="ollama", model="r", data_use="no_training")
+    bird = Config(models=(MODEL,), chain=("m",), data_sources=(SOURCE,), semantic_dir=tmp_path)
+    served = Config(
+        models=(MODEL, reviewer), chain=("m",), data_sources=(SOURCE,),
+        review=ReviewConfig(model="r"), agent=AgentSettings(review=True),
+    )  # fmt: skip
+    config = chain_bird_config(bird, served)
+    assert config.review == ReviewConfig(model="r") and config.agent.review
+    identity = harness_identity("agent", "none", config, chained=True)
+    assert identity["review"] == {"model": "r"}
+    assert [m["id"] for m in identity["models"]] == ["m", "r"]
+    assert identity["agent_settings"]["review"] is True

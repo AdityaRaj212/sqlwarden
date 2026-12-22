@@ -19,6 +19,11 @@ gives one request its `Route`, which:
    deadline. Every model call counts, a failed one too; a paid model's calls count
    towards the paid limit.
 
+5. Calls one named model outside the chain for the reviewer (`call_one`, ADR 0033), under
+   the same limits and audit log, with no retry and no fallback: the agent returns the
+   answer "not reviewed" instead. The data policy is checked by the caller
+   (`Config.reviewer_for`).
+
 A user retry (ADR 0029) starts the route after the model that answered the earlier
 request, in the allowed chain as it is now: at the first model if that one is no longer
 in it, and at the same model again if it was the last. The start is a `route` event.
@@ -175,6 +180,27 @@ class Route:
                 self._only_outages = False
                 self._leave(model, "error", exc)
             retried = False
+
+    def call_one(
+        self, model: ModelConfig, prompt: str, purpose: Purpose
+    ) -> tuple[Completion, ModelCall, UUID]:
+        """One call to `model`, which need not be in the chain, counted towards the limits.
+
+        Raises RequestLimitReached, or the provider's error; a rate limit starts the
+        model's cool-down, and a model cooling down is not called."""
+        if self._router.cooling(model.id):
+            raise ProviderUnavailable(f"{model.id} is cooling down")
+        self._check_limits(model)
+        self._calls += 1
+        self._paid += model.tier == "paid"
+        try:
+            return call_model(
+                self._router.config, self._router.provider(model), prompt, purpose,
+                self._audit, self._request_id,
+            )  # fmt: skip
+        except ProviderRateLimited as exc:
+            self._router.cool_down(model.id, exc.retry_after_seconds)
+            raise
 
     def start_after(self, retry: RetryOf) -> None:
         """Begin a user retry after the model that answered (ADR 0029)."""

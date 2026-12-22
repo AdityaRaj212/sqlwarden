@@ -197,8 +197,9 @@ class TestModelsAndRouting:
 
     def test_routing_defaults(self, tmp_path: Path) -> None:
         routing = load_config(write(tmp_path, VALID)).routing
-        assert routing.max_model_calls == 8
-        assert routing.max_paid_calls == 3
+        # Raised from 8 and 3 for the reviewer's three calls (design-v2 section 6)
+        assert routing.max_model_calls == 10
+        assert routing.max_paid_calls == 10
         assert routing.deadline_seconds == 300
         assert routing.cool_down_seconds == 60
 
@@ -265,3 +266,75 @@ embedding:
     def test_unknown_search_method(self, tmp_path: Path) -> None:
         with pytest.raises(ConfigError, match="knowledge_search"):
             self.config(tmp_path, "agent:\n  knowledge_search: vectors\n")
+
+
+class TestReview:
+    """ADR 0033: a reviewer model, a switch, and whether a source's rows may be shown."""
+
+    REVIEWER = """
+  - id: reviewer
+    provider: openai_compatible
+    base_url: https://example.invalid/v1
+    model: r
+    data_use: no_training
+"""
+
+    def config(
+        self, tmp_path: Path, policy: str = "public", data_use: str = "no_training", extra: str = ""
+    ) -> Config:
+        text = VALID.replace("data_policy: public", f"data_policy: {policy}")
+        reviewer = self.REVIEWER.replace("no_training", data_use).rstrip()
+        text = text.replace("chain: [local]", f"{reviewer}\nchain: [local]")
+        return load_config(write(tmp_path, text + "review:\n  model: reviewer\n" + extra))
+
+    def test_off_by_default_and_no_review_section(self, tmp_path: Path) -> None:
+        config = load_config(write(tmp_path, VALID))
+        assert config.agent.review is False
+        assert config.review is None
+        assert config.reviewer_for(config.data_source("superhero")) is None
+
+    def test_the_reviewer_is_one_of_the_models_and_need_not_be_in_the_chain(
+        self, tmp_path: Path
+    ) -> None:
+        config = self.config(tmp_path, extra="agent:\n  review: true\n")
+        reviewer = config.reviewer_for(config.data_source("superhero"))
+        assert reviewer is not None and reviewer.id == "reviewer"
+        assert config.chain == ("local",)
+
+    def test_an_unknown_reviewer_model_is_an_error(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError, match=r"review\.model"):
+            load_config(write(tmp_path, VALID + "review:\n  model: nobody\n"))
+
+    def test_switching_it_on_needs_a_review_section(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigError, match="review section"):
+            load_config(write(tmp_path, VALID + "agent:\n  review: true\n"))
+
+    @pytest.mark.parametrize(
+        ("policy", "data_use", "allowed"),
+        [
+            ("public", "may_train", True),
+            ("private", "may_train", False),
+            ("private", "no_training", True),
+        ],
+    )
+    def test_the_data_policy_decides_whether_a_source_may_use_it(
+        self, tmp_path: Path, policy: str, data_use: str, allowed: bool
+    ) -> None:
+        config = self.config(tmp_path, policy, data_use)
+        assert (config.reviewer_for(config.data_source("superhero")) is not None) is allowed  # S21
+
+    @pytest.mark.parametrize(
+        ("policy", "setting", "shown"),
+        [
+            ("public", "", True),
+            ("private", "", False),  # S33
+            ("private", "    review_rows: true\n", True),
+            ("public", "    review_rows: false\n", False),
+        ],
+    )
+    def test_rows_are_shown_for_public_sources_unless_set(
+        self, tmp_path: Path, policy: str, setting: str, shown: bool
+    ) -> None:
+        text = VALID.replace("data_policy: public", f"data_policy: {policy}") + setting
+        config = load_config(write(tmp_path, text))
+        assert config.review_rows_allowed(config.data_source("superhero")) is shown

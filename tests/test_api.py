@@ -13,12 +13,13 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+import yaml  # type: ignore[import-untyped]
 from fastapi.testclient import TestClient
 
 from sqlwarden.api import create_app
 from sqlwarden.cli import main
 from sqlwarden.config import ModelConfig, load_config
-from sqlwarden.providers.base import Provider, ProviderError
+from sqlwarden.providers.base import Completion, Provider, ProviderError
 from sqlwarden.providers.fake import FakeProvider
 from sqlwarden.retry import KEY_ENV, Signer
 from tests.conftest import TEST_SCHEMA
@@ -412,3 +413,173 @@ def test_the_answer_lists_the_knowledge_entries_used(config_path: Path) -> None:
         f.write("agent:\n  knowledge: false\n")
     off = client(config_path, '["items"]', "SELECT name FROM items").post("/v1/ask", json=asked)
     assert off.json()["knowledge"] == []
+
+
+def add_reviewer(path: Path) -> None:
+    """A local reviewer model, switched on (ADR 0033)."""
+    data = yaml.safe_load(path.read_text())
+    data["models"].append({"id": "reviewer", "provider": "ollama", "model": "r",
+                           "data_use": "local"})  # fmt: skip
+    data["review"] = {"model": "reviewer"}
+    data.setdefault("agent", {})["review"] = True
+    path.write_text(yaml.safe_dump(data))
+
+
+def scripted(replies: dict[str, list[str]]) -> Callable[[ModelConfig], Provider]:
+    return lambda config: FakeProvider(list(replies.get(config.id, [])), model_id=config.id)
+
+
+@pytest.mark.db
+def test_the_answer_says_what_the_reviewer_found(config_path: Path) -> None:
+    add_reviewer(config_path)
+    replies = {
+        "local": ['["items"]', "SELECT name FROM items", "SELECT name FROM items WHERE id = 1"],
+        "reviewer": ['{"verdict": "reject", "reason": "Every row, not the first."}',
+                     '{"verdict": "accept", "reason": "One name."}'],
+    }  # fmt: skip
+    app = create_app(load_config(config_path), provider_factory=scripted(replies), signer=SIGNER)
+    body = TestClient(app).post("/v1/ask", json={"source": "test", "question": "first?"}).json()
+    assert body["rows"] == [["apple"]]
+    assert body["model"] == "local"  # the writer, not the reviewer
+    assert body["review"] == {
+        "status": "accepted", "detail": "One name.", "rows_shown": True,
+        "verdicts": ["reject", "accept"],
+    }  # fmt: skip
+    assert body["attempts"] == [{"sql": body["attempts"][0]["sql"], "problem": None}]
+    assert "the reviewer rejected the first answer; this is the second" in body["notes"]
+
+
+@pytest.mark.db
+def test_the_first_answer_is_returned_when_the_rewrite_fails(config_path: Path) -> None:
+    add_reviewer(config_path)
+    replies = {
+        "local": ['["items"]', "SELECT name FROM items", "SELECT nope FROM items"],
+        "reviewer": ['{"verdict": "reject", "reason": "Wrong."}'],
+    }
+    app = create_app(load_config(config_path), provider_factory=scripted(replies), signer=SIGNER)
+    body = TestClient(app).post("/v1/ask", json={"source": "test", "question": "q"}).json()
+    assert body["outcome"] == "rows" and len(body["rows"]) == 3
+    assert body["review"]["status"] == "rejected"
+    assert [a["problem"] is not None for a in body["attempts"]] == [True]  # the failed rewrite
+    assert any(n.startswith("the reviewer doubts this answer: Wrong.") for n in body["notes"])
+
+
+@pytest.mark.db
+def test_without_the_reviewer_the_review_is_null(config_path: Path) -> None:
+    api = client(config_path, '["items"]', "SELECT name FROM items")
+    assert api.post("/v1/ask", json={"source": "test", "question": "q"}).json()["review"] is None
+
+
+def add_reviewer_off(path: Path) -> None:
+    """A reviewer model is configured, but not switched on by default."""
+    add_reviewer(path)
+    data = yaml.safe_load(path.read_text())
+    data["agent"]["review"] = False
+    path.write_text(yaml.safe_dump(data))
+
+
+REVIEWED = {
+    "local": ['["items"]', "SELECT name FROM items"],
+    "reviewer": ['{"verdict": "accept", "reason": "Every name."}'],
+}
+
+
+def reviewed_app(path: Path, replies: dict[str, list[str]]) -> tuple[TestClient, list[str]]:
+    """The API, and the ids of the models it asked, in order."""
+    asked: list[str] = []
+
+    def factory(config: ModelConfig) -> Provider:
+        provider = FakeProvider(list(replies.get(config.id, [])), model_id=config.id)
+        complete = provider.complete
+
+        def record(prompt: str) -> Completion:
+            asked.append(config.id)
+            return complete(prompt)
+
+        provider.complete = record  # type: ignore[method-assign]
+        return provider
+
+    return TestClient(create_app(load_config(path), provider_factory=factory, signer=SIGNER)), asked
+
+
+@pytest.mark.db
+def test_a_request_can_switch_the_reviewer_on(config_path: Path) -> None:
+    # F33: the person asking chooses; the configured default is off here.
+    add_reviewer_off(config_path)
+    api, asked = reviewed_app(config_path, REVIEWED)
+    body = api.post("/v1/ask", json={"source": "test", "question": "q", "review": True}).json()
+    assert body["review"]["status"] == "accepted"
+    assert asked[-1] == "reviewer"
+
+
+@pytest.mark.db
+def test_the_configured_default_applies_when_the_request_does_not_choose(
+    config_path: Path,
+) -> None:
+    add_reviewer_off(config_path)
+    api, asked = reviewed_app(config_path, REVIEWED)
+    assert api.post("/v1/ask", json={"source": "test", "question": "q"}).json()["review"] is None
+    assert "reviewer" not in asked
+
+
+@pytest.mark.db
+def test_a_request_can_switch_the_reviewer_off(config_path: Path) -> None:
+    add_reviewer(config_path)  # on by default
+    api, asked = reviewed_app(config_path, REVIEWED)
+    body = api.post("/v1/ask", json={"source": "test", "question": "q", "review": False}).json()
+    assert body["review"] is None
+    assert "reviewer" not in asked
+
+
+@pytest.mark.db
+def test_asking_for_a_reviewer_that_is_not_configured_is_refused(config_path: Path) -> None:
+    api = client(config_path, '["items"]', "SELECT name FROM items")
+    response = api.post("/v1/ask", json={"source": "test", "question": "q", "review": True})
+    assert response.status_code == 400
+    assert "no reviewer is configured" in response.json()["detail"]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("value", ["yes", 1, "x", None])
+def test_the_review_choice_is_true_false_or_absent(config_path: Path, value: object) -> None:
+    add_reviewer_off(config_path)
+    api, _ = reviewed_app(config_path, REVIEWED)
+    response = api.post("/v1/ask", json={"source": "test", "question": "q", "review": value})
+    assert response.status_code == (200 if value is None else 422)
+
+
+@pytest.mark.db
+def test_turning_the_reviewer_on_does_not_pass_the_data_policy(config_path: Path) -> None:
+    # S21: a private source never reaches a may_train reviewer, whoever asks for it.
+    add_reviewer_off(config_path)
+    data = yaml.safe_load(config_path.read_text())
+    next(m for m in data["models"] if m["id"] == "reviewer")["data_use"] = "may_train"
+    for source in data["data_sources"]:
+        source["data_policy"] = "private"
+    config_path.write_text(yaml.safe_dump(data))
+    api, asked = reviewed_app(config_path, REVIEWED)
+    body = api.post("/v1/ask", json={"source": "test", "question": "q", "review": True}).json()
+    assert body["review"]["status"] == "not_reviewed"
+    assert "data policy" in body["review"]["detail"]
+    assert "reviewer" not in asked
+
+
+@pytest.mark.db
+def test_a_retry_keeps_the_review_choice_it_is_given(config_path: Path) -> None:
+    add_reviewer_off(config_path)
+    replies = {**REVIEWED, "second": REVIEWED["local"], "reviewer": REVIEWED["reviewer"] * 2}
+    api, asked = reviewed_app(config_path, replies)
+    first = api.post("/v1/ask", json={"source": "test", "question": "q", "review": True}).json()
+    again = api.post("/v1/retry", json={"token": first["retry_token"], "review": True}).json()
+    assert again["review"]["status"] == "accepted"
+    assert asked.count("reviewer") == 2
+
+
+@pytest.mark.db
+def test_sources_say_whether_a_reviewer_can_be_chosen(config_path: Path) -> None:
+    before = {s["name"]: s for s in client(config_path).get("/v1/sources").json()}
+    assert before["test"]["reviewer"] is False
+    add_reviewer_off(config_path)
+    after = {s["name"]: s for s in client(config_path).get("/v1/sources").json()}
+    assert after["test"]["reviewer"] is True
+    assert after["test"]["review_by_default"] is False

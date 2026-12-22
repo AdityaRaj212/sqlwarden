@@ -50,6 +50,7 @@ error text to 300 characters.
 """
 
 import re
+from collections.abc import Callable
 from uuid import UUID, uuid4
 
 from sqlwarden.answer import (
@@ -57,11 +58,13 @@ from sqlwarden.answer import (
     Linking,
     ModelCall,
     Purpose,
+    Review,
+    ReviewStatus,
     StopReason,
     check_source_allowed,
 )
 from sqlwarden.audit import AuditLog, EventRecord, RequestRecord
-from sqlwarden.config import AgentSettings, Config, DataSourceConfig, ModelConfig
+from sqlwarden.config import AgentSettings, Config, ConfigError, DataSourceConfig, ModelConfig
 from sqlwarden.context import (
     Context,
     ContextTooLarge,
@@ -75,6 +78,8 @@ from sqlwarden.hybrid import rank_by_meaning, vectors_path
 from sqlwarden.knowledge import Entry, KeywordIndex, rrf
 from sqlwarden.linker import link
 from sqlwarden.prompt import extract_sql
+from sqlwarden.providers.base import ProviderError
+from sqlwarden.reviewer import Unreadable, Verdict, read_verdict, review_prompt
 from sqlwarden.router import RequestLimitReached, RetryOf, Router
 from sqlwarden.safety.pipeline import Attempt
 from sqlwarden.schema_info import quote_name
@@ -134,6 +139,10 @@ def answer(
     linking: Linking | None = None
     feedback: Feedback | None = None
     widened_at: int | None = None
+    review: Review | None = None
+    returned: int | None = None
+    if settings.review and config.review is None:
+        raise ConfigError("agent.review needs a review section naming the reviewer model")
     found, fallback = _find_knowledge(config, source, layer, question, settings, audit, request_id)
     try:
         if settings.linking:
@@ -156,17 +165,12 @@ def answer(
 
         on_model: dict[str, int] = {}  # attempts per model, for max_attempts
         with open_query_tool(source, audit, request_id) as tool:
-            number = 0
-            while True:
-                number += 1
+
+            def write(repair: Feedback | None) -> Attempt:
+                """One model call for SQL, then one run through every layer."""
                 built: list[Context] = []
 
-                def prompt_for(
-                    model: ModelConfig,
-                    visible: tuple[str, ...] = tables,
-                    repair: Feedback | None = feedback,
-                    out: list[Context] = built,
-                ) -> str:
+                def prompt_for(model: ModelConfig, visible: tuple[str, ...] = tables) -> str:
                     # Built for the model that gets it: the budget depends on its context.
                     context = build_context(
                         layer, visible, question, evidence,
@@ -175,23 +179,27 @@ def answer(
                         rules=settings.rules, examples=settings.examples,
                         values=settings.values, knowledge=found,
                     )  # fmt: skip
-                    out.append(context)
+                    built.append(context)
                     return render(context)
 
-                purpose: Purpose = "generate" if feedback is None else "repair"
+                purpose: Purpose = "generate" if repair is None else "repair"
+                completion, call, step_id = route.call(prompt_for, purpose)
+                calls.append(call)
+                context = built[-1]
+                dropped.extend(d for d in context.dropped if d not in dropped)
+                shown = [f"{m.table}.{m.column}: {m.value}" for m in context.matches]
+                matched.extend(m for m in shown if m not in matched)
+                sql = extract_sql(completion.text)
+                attempt = tool.run_query(sql, len(attempts) + 1, parent_step_id=step_id)
+                attempts.append(attempt)
+                return attempt
+
+            while True:
                 try:
-                    completion, call, step_id = route.call(prompt_for, purpose)
+                    attempt = write(feedback)
                 except ContextTooLarge as exc:
                     stop, stop_detail = "context_too_large", str(exc)
                     break
-                calls.append(call)
-                context = built[-1]
-                dropped += [d for d in context.dropped if d not in dropped]
-                shown = [f"{m.table}.{m.column}: {m.value}" for m in context.matches]
-                matched += [m for m in shown if m not in matched]
-                sql = extract_sql(completion.text)
-                attempt = tool.run_query(sql, number, parent_step_id=step_id)
-                attempts.append(attempt)
                 if attempt.result is not None:
                     break
                 if attempt.rejection is not None and attempt.rejection.reason in STOP_AT_ONCE:
@@ -200,18 +208,60 @@ def answer(
                 if attempt.failure is not None and attempt.failure.kind not in REPAIRED_FAILURES:
                     stop = "not_repairable"
                     break
-                on_model[call.model_id] = on_model.get(call.model_id, 0) + 1
+                model_id = calls[-1].model_id
+                on_model[model_id] = on_model.get(model_id, 0) + 1
                 ran_out: StopReason | None = None
+                sql = attempt.sql_original
                 if len(attempts) > 1 and _same_sql(attempts[-2].sql_original, sql):
                     ran_out = "repeated"
-                elif on_model[call.model_id] >= settings.max_attempts:
+                elif on_model[model_id] >= settings.max_attempts:
                     ran_out = "attempt_limit"
                 if ran_out is not None and not route.escalate(ran_out):
                     stop = ran_out
                     break
                 feedback = Feedback(sql or "(no SQL found in the reply)", _problem(attempt, layer))
                 if tables != every_table and _names_something_missing(attempt):
-                    tables, widened_at = every_table, number + 1
+                    tables, widened_at = every_table, len(attempts) + 1
+
+            if settings.review and stop is None and attempts and attempts[-1].result is not None:
+                reviewer = config.reviewer_for(source)
+                rows_allowed = config.review_rows_allowed(source)
+                sent: list[bool] = []  # whether a review prompt reached the reviewer model
+
+                def verdict_of(reviewer: ModelConfig, a: Attempt) -> Verdict | str:
+                    try:
+                        prompt = review_prompt(
+                            layer, a, question, evidence, found, rows_allowed,
+                            budget_chars(reviewer),
+                        )  # fmt: skip
+                        completion, call, _ = route.call_one(reviewer, prompt, "review")
+                    except ContextTooLarge as exc:
+                        return f"the review prompt does not fit the reviewer model: {exc}"
+                    except RequestLimitReached as exc:
+                        return f"the request reached a limit ({exc})"
+                    except ProviderError as exc:
+                        sent.append(True)
+                        return f"the reviewer model failed: {exc}"
+                    sent.append(True)
+                    calls.append(call)
+                    try:
+                        return read_verdict(completion.text)
+                    except Unreadable:
+                        return "the reviewer's reply could not be read"
+
+                def record(decision: str, reason: str) -> None:
+                    shown = "yes" if rows_allowed and sent else "no"
+                    audit.write(
+                        EventRecord(
+                            request_id, uuid4(), attempt=len(attempts), stage="review",
+                            decision=decision, reason=reason[:300], detail=f"rows shown: {shown}",
+                        )
+                    )  # fmt: skip
+
+                review, returned, stop = _review(
+                    reviewer, attempts, verdict_of, write, record, layer,
+                    lambda: rows_allowed and bool(sent),
+                )  # fmt: skip
     except RequestLimitReached as exc:
         stop, stop_detail = "request_limit", str(exc)
     return Answer(
@@ -229,7 +279,74 @@ def answer(
         retry_of=retry_of,
         knowledge=tuple(e.heading for e in found),
         knowledge_fallback=fallback,
+        review=review,
+        returned=returned,
     )
+
+
+def _review(
+    reviewer: ModelConfig | None,
+    attempts: list[Attempt],
+    verdict_of: Callable[[ModelConfig, Attempt], Verdict | str],
+    rewrite: Callable[[Feedback], Attempt],
+    record: Callable[[str, str], None],
+    layer: SemanticLayer,
+    rows_shown: Callable[[], bool],
+) -> tuple[Review, int | None, StopReason | None]:
+    """One review of the last attempt, and at most one rewrite and second review
+    (ADR 0033, design-v2 section 4). Returns the review, the attempt to return if not the
+    last, and a stop reason if the rewrite tried to write."""
+    first = len(attempts) - 1
+    answer = attempts[first]
+
+    def done(
+        status: ReviewStatus, detail: str, verdicts: tuple[str, ...],
+        returned: int | None = None, stop: StopReason | None = None,
+    ) -> tuple[Review, int | None, StopReason | None]:  # fmt: skip
+        return Review(status, detail, rows_shown(), verdicts, first), returned, stop
+
+    def unreviewed(why: str, verdicts: tuple[str, ...] = ()) -> tuple[
+        Review, int | None, StopReason | None
+    ]:  # fmt: skip
+        record("not_reviewed", why)
+        return done("not_reviewed", why, verdicts)
+
+    if reviewer is None:
+        return unreviewed("the data policy does not allow the reviewer model")  # S21
+    if not answer.tables:
+        return unreviewed("the query read no table")
+    verdict = verdict_of(reviewer, answer)
+    if isinstance(verdict, str):
+        return unreviewed(verdict)
+    record("accept" if verdict.accept else "reject", verdict.reason)
+    if verdict.accept:
+        return done("accepted", verdict.reason, ("accept",))
+
+    objection = verdict.reason
+
+    def keep_first(why: str) -> tuple[Review, int | None, StopReason | None]:
+        record("kept_first", why)
+        return done("rejected", f"{objection} ({why})", ("reject",), returned=first)
+
+    try:
+        second = rewrite(Feedback(answer.sql_original, verdict.reason, objection=True))
+    except RequestLimitReached as exc:
+        return keep_first(f"no second attempt: the request reached a limit ({exc})")
+    except (ContextTooLarge, ProviderError) as exc:
+        return keep_first(f"no second attempt: {exc}")
+    if second.rejection is not None and second.rejection.reason in STOP_AT_ONCE:
+        return done("rejected", verdict.reason, ("reject",), stop="unsafe")
+    if second.result is None:
+        return keep_first(f"the second attempt failed: {_problem(second, layer)}")
+    if _same_sql(answer.sql_original, second.sql_original):
+        return keep_first("the writer kept its query")
+    again = verdict_of(reviewer, second)
+    if isinstance(again, str):
+        why = f"the second answer was not reviewed: {again}; the first was rejected: {objection}"
+        return unreviewed(why, ("reject",))
+    record("accept" if again.accept else "reject", again.reason)
+    status: ReviewStatus = "accepted" if again.accept else "rejected"
+    return done(status, again.reason, ("reject", "accept" if again.accept else "reject"))
 
 
 def _find_knowledge(

@@ -24,7 +24,7 @@ from typing import Any, Literal
 from sqlwarden.agent import answer
 from sqlwarden.answer import Answer
 from sqlwarden.audit import AuditLog, PostgresAuditLog
-from sqlwarden.config import Config, DataSourceConfig, ModelConfig
+from sqlwarden.config import AgentSettings, Config, DataSourceConfig, ModelConfig
 from sqlwarden.doctor import Finding, SourceRefused, check_source, refused
 from sqlwarden.executor import connect
 from sqlwarden.progress import ProgressLog, Step
@@ -34,6 +34,24 @@ from sqlwarden.router import RetryOf, Router
 from sqlwarden.semantic import SemanticLayer, check_catalog, load_layer
 
 type Outcome = Literal["rows", "rejected", "failed", "stopped"]
+
+
+class ReviewNotConfigured(Exception):
+    """A request asked for the reviewer, but the configuration names no reviewer model."""
+
+    def __str__(self) -> str:
+        return "no reviewer is configured: add a review section naming the reviewer model"
+
+
+def settings_for(config: Config, review: bool | None) -> AgentSettings:
+    """The agent settings for one request. `review` is the person's choice (F33): None keeps
+    the configured default. Asking for the reviewer needs a configured reviewer model; the
+    data policy and the rows rule still apply to it inside the agent."""
+    if review is None:
+        return config.agent
+    if review and config.review is None:
+        raise ReviewNotConfigured
+    return config.agent.model_copy(update={"review": review})
 
 
 class UnknownSource(Exception):
@@ -66,6 +84,7 @@ class Job:
     question: str
     evidence: str | None
     retry: RetryOf | None = None
+    review: bool | None = None  # the person's choice; None keeps the configured default
 
 
 class Service:
@@ -92,9 +111,22 @@ class Service:
         return entry.source
 
     def job(
-        self, name: str, question: str, evidence: str | None, retry: RetryOf | None = None
+        self,
+        name: str,
+        question: str,
+        evidence: str | None,
+        retry: RetryOf | None = None,
+        review: bool | None = None,
     ) -> Job:
-        return Job(self.source(name), question, evidence, retry)
+        """An accepted request. Asking for the reviewer needs a configured reviewer model;
+        the data policy and the rows rule still apply to it (F33)."""
+        source = self.source(name)
+        settings_for(self.config, review)  # refuses a reviewer that is not configured
+        return Job(source, question, evidence, retry, review)
+
+    def reviewer_available(self, source: DataSourceConfig) -> bool:
+        """Whether a request about this source can have its answer reviewed."""
+        return self.config.reviewer_for(source) is not None
 
     def describe(self, source: DataSourceConfig) -> SemanticLayer:
         """The source's tables, columns and descriptions from its semantic files, without
@@ -106,8 +138,11 @@ class Service:
     ) -> Answer:
         """Answer one accepted request, recorded with the way it came in (api, mcp)."""
         config, source = self.config, j.source
+        settings = settings_for(config, j.review)
         with PostgresAuditLog(config.audit.dsn()) as log:
-            audit: AuditLog = ProgressLog(log, report, config.agent.linking) if report else log
+            audit: AuditLog = (
+                ProgressLog(log, report, settings.linking, settings.review) if report else log
+            )
             layer = load_layer(
                 config.semantic_dir, source, config.samples_allowed(source), config.agent.values
             )
@@ -115,7 +150,7 @@ class Service:
                 check_catalog(conn, layer)
             return answer(
                 config, source.name, j.question, self._router, audit, layer, j.evidence,
-                entry_point=entry_point, retry=j.retry,
+                entry_point=entry_point, retry=j.retry, settings=settings,
             )  # fmt: skip
 
 
@@ -140,6 +175,12 @@ def notes(r: Answer) -> list[str]:
         found.append(f"left out to fit the model's context: {', '.join(r.context_dropped)}")
     if r.knowledge_fallback:
         found.append(f"knowledge was found by keywords only: {r.knowledge_fallback}")
+    if r.review is not None and r.review.status == "rejected":
+        found.append(f"the reviewer doubts this answer: {r.review.detail}")
+    elif r.review is not None and r.review.status == "not_reviewed":
+        found.append(f"not reviewed: {r.review.detail}")
+    elif r.review is not None and r.review.verdicts == ("reject", "accept"):
+        found.append("the reviewer rejected the first answer; this is the second")
     return found
 
 

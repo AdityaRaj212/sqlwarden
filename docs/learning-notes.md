@@ -649,3 +649,49 @@ The embedding model sees the question and the notes, which may be private. So it
 ### Cache what's stable, never what's personal
 
 Each note is embedded once and saved beside the knowledge file, keyed by model and text, so editing a note re-embeds just that note. Questions are embedded fresh each time and never written to disk: they can hold personal details, and the audit log is the only place questions are kept.
+
+## M11: Reviewer
+
+### Most wrong answers look like right ones
+
+In M7, 100 of the default chain's 110 wrong answers ran without an error and returned rows. Repair only fires on errors, and escalation only on failed attempts, so neither ever sees them. A reviewer is a second model call after the rows come back, asking one question: does this SQL answer this question?
+
+### The reviewer can only accept or reject
+
+It has no tools and can't run anything. It replies with one JSON object, `accept` or `reject` and a short reason. A rejection sends the reason back to the writer, labelled untrusted, for one more try, and that new SQL still goes through every safety layer. So the worst a manipulated reviewer can do is give a wrong verdict, never cause a write.
+
+### One extra round, not a loop
+
+If the reviewer rejects twice, I return the second answer with a warning instead of looping. Two models that disagree could otherwise argue until the limits run out. If the rewrite fails, or the writer sends the same query back, the first answer comes back with a warning: a rejected answer that ran is still more useful than a failed one.
+
+### Reviewing is about quality, so it fails open
+
+If the reviewer model is down, slow, unreadable or the request's limits are reached, the answer is returned marked "not reviewed". That's the opposite of the safety checks and the audit log, which fail closed. The difference is what's at stake: a missing review means a less checked answer, a missing safety check could mean a write.
+
+### Rows to a model are a new kind of data exposure
+
+Until M11 no result row was ever sent to a model. The reviewer sees the first 5 rows, each value cut to 40 characters, because it can't judge "is this the right answer" from SQL alone. Rows are on by default only for public databases. A private database's rows stay out unless the operator sets `review_rows: true`, and the reviewer model itself has to pass the source's data policy, like every other model.
+
+### The answer isn't always the last attempt anymore
+
+Version 1 assumed the final attempt was the answer. Now the first answer can be returned after a failed rewrite. I made the answer record which attempt it returns, and found the "which model answered" question by lining up each attempt with the model call that wrote it, instead of taking the last call (which is now the reviewer's).
+
+### Measure both what it catches and what it breaks
+
+A reviewer that rejects everything would "catch" every wrong answer and spoil every right one. So the trial counts both: wrong answers rejected minus right answers rejected. The candidate with the larger difference wins, and if neither is above zero, there's no reviewer. Run D then counts what actually changed: wrong answers caught and right answers spoiled.
+
+### A parser bug the tests didn't think of
+
+My first verdict reader matched `{...}` with a pattern that couldn't handle braces inside a string. The trial found one: a reason that quoted a card's mana cost, `'{0}'`. I switched to a real JSON decoder tried at every `{`, and added that reply as a test. Real data finds the cases you didn't imagine.
+
+### A reviewer that rejects isn't a reviewer that fixes
+
+Run D scored 103 against 100 without the reviewer, which is no measurable difference. Looking inside explained why. The reviewer rejected 13 answers, but only 5 rewrites even ran: the rewrite gets one attempt with no repair, and 7 of them were refused by the safety checks or failed (the model reached for `REGEXP_LIKE` or `UNNEST` while "fixing" things). In the end it caught one wrong answer and spoiled one right one. So spotting a mistake is only half the job; the second half is a rewrite that actually works. And the extra call more than doubled the time per question, from about 20 s to about 50 s.
+
+### Ship it off, and say why
+
+The reviewer is built, tested and documented, and ships switched off, because the rule I set before the run said it stays off unless it measurably helps. Publishing "it didn't help on BIRD" is a result, not a failure: anyone can switch it on for their own data, where wrong answers may be easier to spot from the rows.
+
+### One switch a request may flip, and why it's safe
+
+Until now a request could carry only a source, a question and a hint, because the question can be hostile. Letting the person choose the reviewer per question breaks that rule a little, so I checked what the switch can reach. It can only add one model call: the reviewer model is still the configured one, the data policy can still rule it out, rows still follow `review_rows`, and the limits still count it. Asking for a reviewer that isn't configured is an error, not a silent no-op, because the person asked for something that can't happen. MCP doesn't get the switch: an assistant shouldn't decide by itself to make a request slower and costlier.

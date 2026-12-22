@@ -77,13 +77,13 @@ flowchart LR
     SF --> LOG
 ```
 
-- **Agent:** runs the steps above, from question to answer.
+- **Agent:** runs the steps above, from question to answer. If a reviewer model is configured, a second model can check an answer and send it back once; whoever asks chooses per question, with a checkbox on the page or a field in the API.
 - **AI assistants (MCP):** an assistant such as Claude Code, Claude Desktop or VS Code can ask questions through sqlwarden's MCP server. It gets three tools: list the databases, describe one, and ask a question. None of them takes SQL, so the same safety checks apply.
 - **Model router:** picks the model. By default it tries DeepSeek V4.1 Flash, then Gemini 3.8 Flash. A database marked private never uses a model whose provider may train on the data, unless you allow it. Both default models count as such, so a private database is refused until you [add an allowed model](docs/onboarding.md#private-data).
 - **Safety checks:** the only way the model's SQL can reach your database.
 - **Description of your tables:** names, keys, sample values and your own notes, so the model understands the data.
 
-**What the model sees:** your question, table and column names, descriptions, a few sample values, which you can turn off, and the notes found in your knowledge file, if you write one. The question and those notes also go to the embedding model, if the database's data policy allows it. Result rows are never sent to either. If you connect an AI assistant, the rows go to the assistant and its own model, so each database stays closed to assistants until you open it.
+**What the model sees:** your question, table and column names, descriptions, a few sample values, which you can turn off, and the notes found in your knowledge file, if you write one. The question and those notes also go to the embedding model, if the database's data policy allows it. Result rows are never sent to either. **The reviewer is the exception:** if you switch it on, it sees the SQL, the row count and the first 5 result rows, each value cut to 40 characters, for databases marked public. A private database's rows are not shown unless you allow it, and `review_rows: false` keeps any database's rows from it ([details](docs/onboarding.md#the-reviewer-optional)). If you connect an AI assistant, the rows go to the assistant and its own model, so each database stays closed to assistants until you open it.
 
 ## Results
 
@@ -146,7 +146,7 @@ Python, FastAPI, PostgreSQL, [sqlglot](https://github.com/tobymao/sqlglot) (read
 
 ## Status
 
-Version 1 is complete. [Version 2](docs/requirements-v2.md) is in progress. The MCP server is built. Search over business definitions (RAG) is built and on by default, using hybrid keyword and embedding search. On BIRD's tuning questions it made no measurable difference ([verification](docs/verification.md#runs-a-b-and-c)); it is on by the owner's choice, because a database without a knowledge file is unaffected ([ADR 0040](docs/adr/0040-knowledge-on-with-hybrid-search.md)). A reviewer agent is planned, and not built yet.
+Version 1 is complete. [Version 2](docs/requirements-v2.md) is in progress. The MCP server is built. Search over business definitions (RAG) is built and on by default, using hybrid keyword and embedding search. On BIRD's tuning questions it made no measurable difference ([verification](docs/verification.md#runs-a-b-and-c)); it is on by the owner's choice, because a database without a knowledge file is unaffected ([ADR 0040](docs/adr/0040-knowledge-on-with-hybrid-search.md)). A reviewer agent is built and off by default: on BIRD's tuning questions it made no measurable difference, caught one wrong answer, spoiled one right one and more than doubled the time per question ([verification](docs/verification.md#run-d)).
 
 ## License
 

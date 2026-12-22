@@ -445,3 +445,88 @@ def test_hints_are_handed_over_left_out_or_retrieved(
     assert ("### Business knowledge (untrusted" in prompt) == knowledge_shown
     (record,) = read_lines(records)
     assert record["knowledge"] == (["Note 1"] if knowledge_shown else [])
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("env")
+@pytest.mark.parametrize(
+    ("writer", "verdicts", "outcome", "reviewed_outcome"),
+    [
+        # Wrong, rejected, rewritten right: a wrong answer caught.
+        (["SELECT count(*) FROM orders", "SELECT count(*) FROM orders WHERE status = 'shipped'"],
+         ["reject", "accept"], "correct", "wrong_rows"),
+        # Right, rejected, rewritten wrong: a right answer spoiled.
+        (["SELECT count(*) FROM orders WHERE status = 'shipped'", "SELECT count(*) FROM orders"],
+         ["reject", "accept"], "wrong_rows", "correct"),
+    ],
+)  # fmt: skip
+def test_a_review_records_the_answer_before_and_after(
+    gold: psycopg.Connection,
+    tmp_path: Path,
+    writer: list[str],
+    verdicts: list[str],
+    outcome: str,
+    reviewed_outcome: str,
+) -> None:  # ADR 0033: wrong answers caught and right answers spoiled are both published
+    from tests.test_agent import make_layer, review_config
+
+    config = review_config()
+    fakes = {
+        "local": FakeProvider([fenced(s) for s in writer], "local"),
+        "reviewer": FakeProvider([json.dumps({"verdict": v, "reason": v}) for v in verdicts],
+                                 "reviewer"),
+    }  # fmt: skip
+    answers = chain_answers(
+        config, Router(config, lambda m: fakes[m.id]), RecordingAudit(), {"shop": make_layer()},
+        config.agent.model_copy(update={"linking": False}),
+    )  # fmt: skip
+    shipped = f"SELECT count(*) FROM {TEST_SCHEMA}.orders WHERE status = 'shipped'"
+    records = tmp_path / "records.jsonl"
+    evaluate([BirdQuestion(1, "shop", "shipped?", None, shipped, "simple")], answers, gold, records)
+    (record,) = read_lines(records)
+    assert (record["outcome"], record["reviewed_outcome"]) == (outcome, reviewed_outcome)
+    assert record["review"]["verdicts"] == verdicts
+    assert [c["purpose"] for c in record["calls"]] == ["generate", "review", "repair", "review"]
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("env")
+def test_without_the_reviewer_nothing_is_recorded_about_it(
+    gold: psycopg.Connection, tmp_path: Path
+) -> None:
+    from tests.test_agent import chain_config, make_layer
+
+    config = chain_config()
+    provider = FakeProvider([fenced("SELECT count(*) FROM orders")], "first")
+    answers = chain_answers(
+        config, Router(config, lambda m: provider), RecordingAudit(), {"shop": make_layer()},
+        AgentSettings(linking=False),
+    )  # fmt: skip
+    count = f"SELECT count(*) FROM {TEST_SCHEMA}.orders"
+    records = tmp_path / "records.jsonl"
+    evaluate([BirdQuestion(1, "shop", "how many?", None, count, "simple")], answers, gold, records)
+    (record,) = read_lines(records)
+    assert (record["review"], record["reviewed_outcome"]) == (None, None)
+
+
+def test_summary_counts_wrong_answers_caught_and_right_ones_spoiled() -> None:
+    def rec(
+        qid: int, before: str, correct: bool, verdicts: list[str], status: str
+    ) -> dict[str, Any]:
+        return {
+            "question_id": qid, "db_id": "a", "difficulty": "simple",
+            "outcome": "correct" if correct else "wrong_rows", "correct": correct,
+            "reviewed_outcome": before, "review": {"verdicts": verdicts, "status": status},
+        }  # fmt: skip
+
+    records = [
+        rec(1, "wrong_rows", True, ["reject", "accept"], "accepted"),  # caught
+        rec(2, "correct", False, ["reject", "reject"], "rejected"),  # spoiled
+        rec(3, "correct", True, ["accept"], "accepted"),
+        rec(4, "wrong_rows", False, [], "not_reviewed"),
+    ]
+    assert summarize(records, [1, 2, 3, 4])["review"] == {
+        "questions": 4, "first_accepted": 1, "first_rejected": 2, "not_reviewed": 1,
+        "returned_with_doubt": 1, "wrong_caught": 1, "right_spoiled": 1,
+    }  # fmt: skip
+    assert summarize([rec(1, "correct", True, [], "x") | {"review": None}], [1])["review"] is None

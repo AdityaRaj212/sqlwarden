@@ -24,7 +24,7 @@ import os
 import time
 import warnings
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -107,6 +107,10 @@ class QuestionRecord:
     calls: list[dict[str, Any]] | None = None  # every model call, its reply included
     attempts: list[dict[str, Any]] | None = None  # every attempt, the final one last
     route: list[dict[str, Any]] | None = None  # every move along the model chain (M5)
+    # The reviewer (ADR 0033): what it said, and how the answer it first reviewed scored,
+    # so wrong answers caught and right answers spoiled can both be counted.
+    review: dict[str, Any] | None = None
+    reviewed_outcome: str | None = None
 
 
 def baseline_answers(config: Config, provider: Provider, audit: AuditLog) -> AnswerFn:
@@ -222,6 +226,11 @@ def _evaluate_one(
     else:
         fields |= _answer_fields(answer)
         outcome = _outcome(answer, gold)
+        if answer.review is not None:
+            first = answer.attempts[answer.review.reviewed]
+            fields["reviewed_outcome"] = _outcome(
+                replace(answer, attempts=(first,), returned=None), gold
+            )
     return QuestionRecord(
         question_id=q.question_id,
         db_id=q.db_id,
@@ -280,6 +289,7 @@ def _answer_fields(answer: Answer) -> dict[str, Any]:
         "calls": [asdict(c) for c in answer.calls],
         "attempts": [_attempt_fields(a) for a in answer.attempts],
         "route": [asdict(n) for n in answer.route],
+        "review": asdict(answer.review) if answer.review is not None else None,
     }
     if answer.linking is not None:
         fields["linked_tables"] = list(answer.linking.tables)

@@ -1,6 +1,6 @@
 # Version 2 build plan
 
-Status: **approved, Phase 2** (2026-12-18), together with [design-v2.md](design-v2.md) and ADRs 0031 to 0035. M9 and M10 are built; M11 and M12 are not.
+Status: **approved, Phase 2** (2026-12-18), together with [design-v2.md](design-v2.md) and ADRs 0031 to 0035. M9, M10 and M11 are built; M12 is not.
 
 The [rules for every milestone](plan.md#rules-for-every-milestone) of version 1 still apply. Milestone numbers continue from it.
 
@@ -64,6 +64,8 @@ M9 gives something to use on its own: an assistant asking sqlwarden a question. 
 **New dependency:** none. Embeddings come from Gemini through an OpenAI-compatible call, over the HTTP client the package already uses ([ADR 0036](adr/0036-embeddings-through-an-openai-compatible-endpoint.md)).
 
 ## M11: Reviewer
+
+**Status: done** (2026-12-22). The reviewer is built and off by default: run D made no measurable difference ([verification](verification.md#run-d)). Added afterwards on the owner's request: the reviewer chosen per question on the page, in the API and on the command line (F33, [ADR 0041](adr/0041-the-reviewer-chosen-per-question.md)).
 
 **Goal:** catch wrong answers that look right, without spoiling right ones.
 
