@@ -408,10 +408,16 @@ def _result(result: QueryResult, rows_shown: bool) -> str:
 def _cell(value: object) -> str:
     if value is None:
         return "NULL"
-    text = _one_line(str(value))
-    if len(text) > REVIEW_VALUE_CHARS:
-        text = text[:REVIEW_VALUE_CHARS] + "…"
+    text = shown_text(value)
+    if len(text) < len(_one_line(str(value))):
+        text += "…"
     return _literal(text) if isinstance(value, str) else text
+
+
+def shown_text(value: object) -> str:
+    """The part of a non-NULL value that a review prompt shows: one line, cut to
+    REVIEW_VALUE_CHARS characters."""
+    return _one_line(str(value))[:REVIEW_VALUE_CHARS]
 
 
 def _knowledge(entries: tuple[Entry, ...]) -> str:

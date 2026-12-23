@@ -1,6 +1,6 @@
 # Version 2 requirements: retrieval, a reviewer and MCP
 
-Status: **approved, Phase 0** (2026-12-17). Nothing described here is implemented. The design is in [design-v2.md](design-v2.md) and the plan in [plan-v2.md](plan-v2.md).
+Status: **approved, Phase 0** (2026-12-17). Built in M9 to M12 (complete 2026-12-23), with the owner's changes marked where they apply; the [README](../README.md) says what exists, and [verification.md](verification.md) what was measured. The design is in [design-v2.md](design-v2.md) and the plan in [plan-v2.md](plan-v2.md).
 
 Version 1 answers one question with one query. Version 2 gives it knowledge of the business, a second look at its own answers, and a way in from AI assistants. Each accuracy feature is on by default only if it measurably helps.
 

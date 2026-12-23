@@ -79,7 +79,14 @@ from sqlwarden.knowledge import Entry, KeywordIndex, rrf
 from sqlwarden.linker import link
 from sqlwarden.prompt import extract_sql
 from sqlwarden.providers.base import ProviderError
-from sqlwarden.reviewer import Unreadable, Verdict, read_verdict, review_prompt
+from sqlwarden.reviewer import (
+    Unreadable,
+    Verdict,
+    read_verdict,
+    redact,
+    review_prompt,
+    shown_values,
+)
 from sqlwarden.router import RequestLimitReached, RetryOf, Router
 from sqlwarden.safety.pipeline import Attempt
 from sqlwarden.schema_info import quote_name
@@ -227,6 +234,7 @@ def answer(
                 reviewer = config.reviewer_for(source)
                 rows_allowed = config.review_rows_allowed(source)
                 sent: list[bool] = []  # whether a review prompt reached the reviewer model
+                values: list[str] = []  # every value shown to the reviewer, for the log
 
                 def verdict_of(reviewer: ModelConfig, a: Attempt) -> Verdict | str:
                     try:
@@ -234,6 +242,8 @@ def answer(
                             layer, a, question, evidence, found, rows_allowed,
                             budget_chars(reviewer),
                         )  # fmt: skip
+                        if rows_allowed:
+                            values.extend(shown_values(a))
                         completion, call, _ = route.call_one(reviewer, prompt, "review")
                     except ContextTooLarge as exc:
                         return f"the review prompt does not fit the reviewer model: {exc}"
@@ -254,7 +264,8 @@ def answer(
                     audit.write(
                         EventRecord(
                             request_id, uuid4(), attempt=len(attempts), stage="review",
-                            decision=decision, reason=reason[:300], detail=f"rows shown: {shown}",
+                            decision=decision, reason=redact(reason, values)[:300],
+                            detail=f"rows shown: {shown}",
                         )
                     )  # fmt: skip
 

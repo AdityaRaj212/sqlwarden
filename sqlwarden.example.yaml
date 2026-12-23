@@ -93,6 +93,18 @@ models:
     reasoning_effort: low
     temperature: null
     seed: null
+  - id: bedrock-kimi-k2.5-high      # the reviewer chosen in M11 (ADR 0033, 0038); not in the
+    provider: openai_compatible     # chain. Needs an Amazon Bedrock API key; billed by AWS
+    base_url: https://bedrock-mantle.us-east-1.api.aws/v1
+    model: moonshotai.kimi-k2.5
+    api_key_env: BEDROCK_API_KEY
+    data_use: no_training
+    tier: paid
+    context_tokens: 22528
+    max_output_tokens: 8192
+    reasoning_effort: high          # on Bedrock, only "high" turns reasoning on
+    temperature: null
+    seed: null
 
 chain: [deepseek-v4.1-flash, gemini-3.8-flash-paid]
 
@@ -176,8 +188,10 @@ agent:
 
 # The reviewer model: one of the models above, not necessarily in the chain. It sees the
 # SQL, the row count and, for public sources, the first 5 rows (docs/onboarding.md).
+# With this section, the page shows a checkbox and the API accepts "review" per question
+# (F33, ADR 0041); agent.review above only sets the default.
 # review:
-#   model: <a model id>
+#   model: bedrock-kimi-k2.5-high
 
 # Nothing runs unless the audit log can be written (ADR 0009). This is the default:
 audit:

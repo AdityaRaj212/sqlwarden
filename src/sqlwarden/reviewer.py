@@ -14,9 +14,11 @@ reviewing is about quality, not safety, so it may fail open.
 """
 
 import json
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sqlwarden.context import build_review_context, render
+from sqlwarden.context import REVIEW_ROWS, build_review_context, render, shown_text
 from sqlwarden.knowledge import Entry
 from sqlwarden.safety.pipeline import Attempt
 from sqlwarden.semantic import SemanticLayer
@@ -70,3 +72,27 @@ def read_verdict(reply: str) -> Verdict:
     if found is None:
         raise Unreadable(f"no verdict in the reviewer's reply ({len(reply):,} characters)")
     return found
+
+
+def shown_values(attempt: Attempt) -> tuple[str, ...]:
+    """The text of every value a review prompt shows from the attempt's rows, as shown
+    (cut values: the part shown). With `redact`, it keeps them out of the audit log."""
+    if attempt.result is None:
+        return ()
+    rows = attempt.result.rows[:REVIEW_ROWS]
+    return tuple(shown_text(v) for row in rows for v in row if v is not None)
+
+
+def redact(text: str, values: Iterable[str]) -> str:
+    """`text` with each value it quotes replaced by "…": whole words, any case, the
+    longest value first (S33). A value the reviewer reworded or quoted in part is not
+    found: this narrows what the log can hold, it does not prove the log holds none."""
+    for value in sorted({v.strip() for v in values if v.strip()}, key=len, reverse=True):
+        start = r"(?<!\w)" if _word(value[0]) else ""
+        end = r"(?!\w)" if _word(value[-1]) else ""
+        text = re.sub(start + re.escape(value) + end, "…", text, flags=re.IGNORECASE)
+    return text
+
+
+def _word(char: str) -> bool:
+    return char.isalnum() or char == "_"

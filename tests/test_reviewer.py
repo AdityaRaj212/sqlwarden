@@ -5,7 +5,14 @@ import pytest
 from sqlwarden.context import ContextTooLarge
 from sqlwarden.executor import QueryResult
 from sqlwarden.knowledge import Entry
-from sqlwarden.reviewer import Unreadable, Verdict, read_verdict, review_prompt
+from sqlwarden.reviewer import (
+    Unreadable,
+    Verdict,
+    read_verdict,
+    redact,
+    review_prompt,
+    shown_values,
+)
 from sqlwarden.safety.pipeline import Attempt
 from tests.test_agent import make_layer
 
@@ -114,3 +121,42 @@ class TestVerdict:
     def test_anything_else_is_unreadable(self, reply: str) -> None:
         with pytest.raises(Unreadable):
             read_verdict(reply)
+
+
+class TestRedact:
+    """What the audit log keeps of a reviewer's reason never quotes a value it was shown
+    (S33). The person asking sees the rows; the log is kept for longer, by other people."""
+
+    def test_a_quoted_value_is_replaced(self) -> None:
+        assert (
+            redact("The note 'gift' is not an order.", ["gift"]) == "The note '…' is not an order."
+        )
+
+    def test_whole_words_only_and_any_case(self) -> None:
+        assert redact("Gift, gifted and GIFT.", ["gift"]) == "…, gifted and …."
+
+    def test_the_longest_value_first(self) -> None:
+        assert redact("Jane Doe and Jane", ["Jane", "Jane Doe"]) == "… and …"
+
+    def test_values_that_start_or_end_with_a_symbol(self) -> None:
+        assert redact("It shows -5 and (x).", ["-5", "(x)"]) == "It shows … and …."
+
+    def test_numbers_are_values_too(self) -> None:
+        assert redact("It counts 2 orders, not 12.", ["2"]) == "It counts … orders, not 12."
+
+    def test_nothing_shown_nothing_changed(self) -> None:
+        assert redact("Counts the shipped orders.", []) == "Counts the shipped orders."
+        assert redact("Counts the shipped orders.", ["", "  "]) == "Counts the shipped orders."
+
+
+class TestShownValues:
+    def test_the_values_of_the_rows_a_prompt_shows_as_shown(self) -> None:
+        rows: list[tuple[object, ...]] = [(f"name{i}", i) for i in range(8)]
+        rows[0] = ("x" * 60, None)
+        values = shown_values(attempt(rows))
+        assert "x" * 40 in values  # cut as the prompt cuts it
+        assert {"name1", "name4", "1", "4"} <= set(values)
+        assert "name5" not in values and "NULL" not in values  # only the first five rows
+
+    def test_no_result_no_values(self) -> None:
+        assert shown_values(Attempt(SQL, SQL)) == ()

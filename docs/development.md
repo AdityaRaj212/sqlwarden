@@ -173,7 +173,7 @@ M5's results on the 150 tuning questions ([verification.md](verification.md#mode
 | Gemini 3.8 Flash, all three M4b layers on (two runs) | 102, 108 | no measurable difference (p = 0.85); the layers stay off |
 | The default chain, DeepSeek then Gemini (two runs) | 102, 108 | no measurable difference from Gemini alone (p = 1.0) |
 
-The agent's advantage over the baseline comes mostly from repair: 29 of the 48 questions only the agent got right were baseline queries the allowlist rejected. These are tuning-split numbers, measured after many comparisons on the same questions; the held-out results are in [Results](../README.md#results). Hosted models are not pinned to weights, and the same settings scored differently from run to run.
+The agent's advantage over the baseline comes mostly from repair: 29 of the 48 questions only the agent got right were baseline queries the allowlist rejected. These are tuning-split numbers, measured after many comparisons on the same questions; the held-out results are in [Results](../README.md#results-and-decisions). Hosted models are not pinned to weights, and the same settings scored differently from run to run.
 
 ## Stack
 

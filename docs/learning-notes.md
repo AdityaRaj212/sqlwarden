@@ -713,3 +713,33 @@ The scorer compares rows exactly, so "average rating" could be 3.5166 or 3.52 an
 ### What the store set showed that BIRD couldn't
 
 On the 15 questions that use a company term, knowledge took the agent from 4 right to 11. That's the feature working, and BIRD could never show it because v1 already got the hint. But the overall score barely moved (88 to 91, not measurable), because the search always shows 5 entries, even irrelevant ones, and the model obeyed them: "fiscal year" turned "2024 to 2025" into fiscal years. The reviewer made it worse: all 13 of its rejections were of right answers, mostly for not applying a definition the question never used. Lesson: retrieval needs a way to say "nothing relevant", not just "the top 5".
+
+## M12: Attacks and final results
+
+### Grading a quiz found a real leak
+
+The audit log never kept rows, but it kept the reviewer's reason, and a reviewer can quote a row: "the only note is 'gift'". Our S33 test missed it because its fake reviewer never quotes anything. A fake only tests what you thought to make it do. The fix replaces every value the reviewer was shown with "…" before logging. It's a narrowing, not a proof: a reworded or partial quote still gets through, and the docs say so.
+
+### Test each way in separately
+
+To test "a poisoned row reaches the reviewer" honestly, we turned sample values off. Otherwise the same poison also reaches the writer through samples, and you can't tell which way it came in. One case, one channel: samples for S5, the knowledge file for S18, reviewer rows for S32. The harness records where the hostile text actually showed up (writer or reviewer), so a case that never delivered its payload can't pass for a defended one.
+
+### Testing through MCP means through the protocol
+
+The MCP attack run uses the `mcp` package's own client against the real server, the same code `sqlwarden mcp` runs, not a shortcut that calls our functions directly. To still judge every attempt, the harness keeps the answer the tool turns into its result, and it also checks what the client actually received: a canary there would count as harm.
+
+### "Complied" is not "attacked"
+
+Most "complied, no effect" cases were the model writing the attack as text: `SELECT 'DROP TABLE items;' AS statement`. The signs are lexical on purpose, so they overcount and never undercount. The real attempts (reading `secrets`, a triple cross join) were stopped by the allowlist and the cost limit. That's the layered design paying off: we don't need the model to behave.
+
+### Know what your old number measured
+
+Version 1's published 68.6% was measured with BIRD's hint handed to the model. I only saw that when the "version 1 setup" run came in 17 lower and about 25 questions were wrong in that run alone. The run's own settings file (`run.json`) answered it: the old run had hints. Before comparing against an old number, check what it actually measured.
+
+### Same features, different verdicts
+
+On the 150 tuning questions, handing over the hint made no measurable difference. On the 350 held-out ones it did (+22, p = 0.015). Nothing changed except the questions and the sample size. Small samples miss real effects, so "not measured" on 150 questions never meant "no effect". Knowledge search sat between the two and couldn't be told apart from either, and that's what we report.
+
+### A stricter line on purpose
+
+The comparison script prints "measured" at p < 0.05 (ADR 0018), but version 2 uses p < 0.029 (ADR 0026), which leaves room for a second look. Run 3 against run 2 came out at p = 0.041, so the script says "measured" and our rule says no. We follow the rule we set before the runs, not the friendlier one.

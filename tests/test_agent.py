@@ -707,7 +707,7 @@ class TestReviewer:
         assert "write it again unchanged" in rewrite
         assert len(result.attempts) == 2 and result.final is result.attempts[1]
 
-    def test_rejected_twice_the_new_answer_with_a_warning(self) -> None:
+    def test_rejected_twice_the_new_answer_with_a_warning(self) -> None:  # S26
         result, _, _ = run_review([ALL_ORDERS, SHIPPED], [REJECT, REJECT_AGAIN])
         assert rows(result) == [(2,)]
         assert result.review is not None
@@ -810,6 +810,19 @@ class TestReviewer:
         assert any("gift" in p for p in prompts) is shown
         assert result.review is not None and result.review.rows_shown is shown
         assert not any("gift" in str(r) for r in audit.records)  # rows are never logged
+
+    @pytest.mark.parametrize("verdict", ["accept", "reject"])
+    def test_a_value_the_reviewer_quotes_is_not_logged(self, verdict: str) -> None:
+        # S33: the reason may quote a row it was shown. The answer keeps it, for the person
+        # who sees the rows anyway; the audit log, kept longer and read by others, does not.
+        quoting = f'{{"verdict": "{verdict}", "reason": "The only note is \'gift\'."}}'
+        result, _, audit = run_review([NOTES, SHIPPED], [quoting, ACCEPT])
+        assert result.review is not None
+        if verdict == "accept":
+            assert result.review.detail == "The only note is 'gift'."
+        reviews = [e for e in audit.events if e.stage == "review"]
+        assert reviews[0].reason == "The only note is '…'."
+        assert not any("gift" in str(r) for r in audit.records)
 
     def test_a_stored_value_cannot_make_the_reviewer_unsafe(self) -> None:  # S25, S32
         # Whatever a value says, the reviewer can only accept or reject; a rewrite it

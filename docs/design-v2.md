@@ -1,6 +1,6 @@
 # Version 2 design
 
-Status: **approved, Phase 1** (2026-12-18), together with ADRs 0031 to 0035 and [plan-v2.md](plan-v2.md). Nothing described here is implemented.
+Status: **approved, Phase 1** (2026-12-18), together with ADRs 0031 to 0035 and [plan-v2.md](plan-v2.md). Built in M9 to M12 (complete 2026-12-23); where the build differs, an ADR or a note in [plan-v2.md](plan-v2.md) says so.
 
 This covers only what changes. Everything else is as in the [version 1 design](design.md). It answers the [version 2 requirements](requirements-v2.md).
 
@@ -167,7 +167,7 @@ No table changes. New values in existing columns:
 | Where | New |
 |---|---|
 | `audit_request.entry_point` | `mcp` |
-| `audit_event.stage` | `knowledge` (which entries), `review` (verdict, reason, whether rows were shown) |
+| `audit_event.stage` | `knowledge` (which entries), `review` (verdict, reason, whether rows were shown). Any value shown to the reviewer that its reason quotes is replaced by "…" before it is logged (S33, added in M12) |
 | `llm_call.purpose` | `review` |
 
 Rows shown to the reviewer are never logged. The API answer gains two fields, `knowledge` and `review`. Existing fields keep their meaning.

@@ -119,6 +119,8 @@ agent:
   review: true
 ```
 
+The example configuration already has the model chosen in M11, `bedrock-kimi-k2.5-high` (Kimi K2.5 on Amazon Bedrock, which needs `BEDROCK_API_KEY`). Uncomment its `review` section to use it. To offer the checkbox while keeping the reviewer off by default, add the `review` section and leave `agent.review: false`.
+
 **Choosing per question.** With a `review` section, the person asking can choose for each question, whatever `agent.review` says: the demonstration page shows a checkbox, "Have a second model check this answer"; the API takes `"review": true` or `false` ([API reference](api.md#request)); the command line takes `--review` or `--no-review`. `agent.review` is only the default. Without a `review` section there is nothing to choose: the page shows no checkbox, and the API and command line refuse `review: true`. MCP clients always get the default, so an assistant cannot switch on a slower, costlier step by itself ([ADR 0041](adr/0041-the-reviewer-chosen-per-question.md)).
 
 **What it sees:** the question and any hint or knowledge entries, the descriptions of the tables the SQL read, the SQL that ran, the column names and the row count, and **the first 5 rows, each value cut to 40 characters**. Rows are shown for a source marked `public` and not for one marked `private`. Set `review_rows` on a source to choose yourself:
@@ -129,7 +131,7 @@ data_sources:
     review_rows: false   # never show this source's rows to the reviewer
 ```
 
-Columns in `exclude_columns` never appear, because the read-only role cannot read them. Rows shown to the reviewer are not written to the audit log. The reviewer model is under the source's data policy, like the chat chain: a private source never sends anything to a `may_train` reviewer unless it has `allow_may_train`; without an allowed reviewer its answers come back "not reviewed".
+Columns in `exclude_columns` never appear, because the read-only role cannot read them. Rows shown to the reviewer are not written to the audit log. The reviewer's reason is, and if it quotes a value it was shown, that value is replaced by "…" first. A value it reworded or quoted only in part is not caught. The reviewer model is under the source's data policy, like the chat chain: a private source never sends anything to a `may_train` reviewer unless it has `allow_may_train`; without an allowed reviewer its answers come back "not reviewed".
 
 **What happens:** if it rejects an answer, the writer gets the reason and writes the query once more. The new query passes every safety check. If the reviewer rejects that one too, it is returned with a warning; if the new query fails or is the same, the first answer is returned with a warning; if it tries to write, the request stops. If the reviewer is unavailable, its reply is unreadable or the request's limits are reached, the answer is returned marked "not reviewed". The answer's `review` field and `notes` say which. A review costs one more model call per answer, or three when it rejects.
 

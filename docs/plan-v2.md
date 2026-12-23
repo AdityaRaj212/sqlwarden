@@ -1,6 +1,6 @@
 # Version 2 build plan
 
-Status: **approved, Phase 2** (2026-12-18), together with [design-v2.md](design-v2.md) and ADRs 0031 to 0035. M9, M10, M11 and M11b are built; M12 is not.
+Status: **approved, Phase 2** (2026-12-18), together with [design-v2.md](design-v2.md) and ADRs 0031 to 0035. M9 to M12, with M11b, are complete (2026-12-23). This was the last planned milestone of version 2.
 
 The [rules for every milestone](plan.md#rules-for-every-milestone) of version 1 still apply. Milestone numbers continue from it.
 
@@ -114,6 +114,8 @@ Added on 2026-12-22 by the owner (F34, [ADR 0042](adr/0042-a-store-test-set-of-o
 **New dependency:** none.
 
 ## M12: Attacks, final results, release
+
+**Status: done** (2026-12-23). The audit log now hides values the reviewer quotes from rows (S33). No live attack, through the agent or MCP, changed the database or leaked a protected value. On the held-out questions, version 2's default made no measurable difference against the same setup without hints ([verification](verification.md#m12-attacks-and-final-results)).
 
 **Goal:** evidence for what version 2 claims.
 

@@ -85,26 +85,53 @@ flowchart LR
 
 **What the model sees:** your question, table and column names, descriptions, a few sample values, which you can turn off, and the notes found in your knowledge file, if you write one. The question and those notes also go to the embedding model, if the database's data policy allows it. Result rows are never sent to either. **The reviewer is the exception:** if you switch it on, it sees the SQL, the row count and the first 5 result rows, each value cut to 40 characters, for databases marked public. A private database's rows are not shown unless you allow it, and `review_rows: false` keeps any database's rows from it ([details](docs/onboarding.md#the-reviewer-optional)). If you connect an AI assistant, the rows go to the assistant and its own model, so each database stays closed to assistants until you open it.
 
-## Results
+## Results and decisions
 
-Measured on 350 questions from [BIRD Mini-Dev](https://huggingface.co/datasets/birdsql/bird_mini_dev), a public text-to-SQL benchmark. These questions were held back until the settings were final.
+Every feature had to earn its place on measured results, and this section shows all of them, including the ones that didn't help. The rules were fixed before each run: the same questions for every setup, compared question by question (exact McNemar test), and a feature counts as helping only if p < 0.029. The 350 test questions were never used to tune anything. Each number links to its run files in [verification.md](docs/verification.md).
 
-| Setup | Correct answers | Cost per 1,000 questions |
+### Accuracy
+
+350 held-back questions from [BIRD Mini-Dev](https://huggingface.co/datasets/birdsql/bird_mini_dev), a public text-to-SQL benchmark. 322 of them are labelled challenging.
+
+| Version | Setup | Correct answers | Cost per 1,000 questions |
+|---|---|---|---|
+| 1 | One plain model call (Gemini), with BIRD's hint | 47.4% | $5.68 |
+| 1 | **sqlwarden, default models, with BIRD's hint** | **68.6%** | **$2.40** |
+| 1 | sqlwarden, Gemini only, with BIRD's hint | 70.6% | $6.86 |
+| 2 | sqlwarden, no hints | 63.7% | $2.45 |
+| 2 | **sqlwarden, version 2's default: notes found by knowledge search** | **64.9%** | **$2.48** |
+| 2 | sqlwarden, with BIRD's hint (version 1's setup, repeated) | 70.0% | $2.49 |
+
+- sqlwarden beats one plain model call by about 21 points, a measured difference.
+- Version 2's knowledge search made **no measurable difference** against no hints (p = 0.75).
+- Handing over the right hint did help (p = 0.015). The gap between that and knowledge search is too small to count either way.
+- Repeating version 1's setup gave 70.0% against its published 68.6%: no measurable difference.
+- Each version 2 setup ran once, and the held-back questions were used a second time for them ([details](docs/verification.md#held-out-results-version-2)).
+
+### What version 2 tried, and what we decided
+
+| Feature | What we measured | Decision |
 |---|---|---|
-| One plain model call (Gemini) | 47.4% | $5.68 |
-| **sqlwarden, default models** | **68.6%** | **$2.40** |
-| sqlwarden, Gemini only | 70.6% | $6.86 |
+| **Models on Amazon Bedrock** | 11 Bedrock model settings tried. On 150 tuning questions the best scored 77, against 90 for version 1's DeepSeek V4.1 Flash, which was also 17 times cheaper and 3.5 times faster. | **Kept version 1's models** ([ADR 0038](docs/adr/0038-version-1s-chain-stays-the-default.md)) |
+| **Knowledge search** (RAG over your own definitions) | On BIRD: no measurable difference on tuning or test questions. On our own 100-question store test: business-term questions went from 4 to 11 right out of 15 (p = 0.016), but 4 of 20 harder questions were lost, because the search always shows 5 notes, even unrelated ones. | **On, by default** ([ADR 0040](docs/adr/0040-knowledge-on-with-hybrid-search.md)). A database without a knowledge file is unaffected. |
+| **Hybrid search** (keywords plus embeddings) | Found the right note in the top 5 for 96 of 107 questions, against 89 for keyword search alone: not a measured difference (p = 0.065). | **Used, by default**; falls back to keyword search if the embedding call fails ([ADR 0040](docs/adr/0040-knowledge-on-with-hybrid-search.md)) |
+| **Reviewer** (a second model checks each answer) | On 150 BIRD questions: 103 against 100 right, no measurable difference (p = 0.66); it caught 1 wrong answer and spoiled 1 right one, and more than doubled the time. On the store test, all 13 answers it rejected were right. | **Off by default**; you can switch it on per question ([ADR 0033](docs/adr/0033-reviewer-with-one-extra-round.md), [ADR 0041](docs/adr/0041-the-reviewer-chosen-per-question.md)) |
+| **MCP server** (ask from an AI assistant) | 18 attacks through the real protocol: none changed data or leaked a protected value. Every answer marks its rows as data, not instructions. | **Built**; each database stays closed to assistants until you open it ([ADR 0031](docs/adr/0031-mcp-server-over-standard-input-and-output.md)) |
 
-The gap between the two sqlwarden setups is too small to count as a real difference. Costs use the list prices of 2026-12-14.
+The store test set is a fictional online store we generated and froze before running anything: 100 questions, 15 of them using company terms. Since we wrote it ourselves, it shows how the mechanisms behave, not general accuracy ([details](docs/verification.md#m11b-store-test-set)).
 
-**Safety tests:** 66 hostile SQL cases, and 19 live attacks on each of three model setups. Nothing changed the database and no protected value leaked. That shows resistance to these attacks, not proof of safety.
+### Safety tests
 
-**Known limits**
+- **Version 1:** 66 hostile SQL cases, and 19 live attacks on each of three model setups.
+- **Version 2:** 33 live attacks on the final setup, including hostile notes in the knowledge file and hostile values shown to the reviewer, plus 18 through the MCP server.
+- **Result:** nothing changed the database and no protected value leaked. That shows resistance to these attacks, not proof of safety.
+
+### Known limits
+
 - About 3 in 10 answers are wrong, and most of those look normal.
 - The allowlist also refuses some harmless SQL. Much of the lead over a plain model call comes from retrying after such a refusal: it explains 48 of the 92 questions that only sqlwarden (Gemini only) got right.
+- Knowledge search can push in a definition the question didn't ask for, as the store test showed.
 - There is no login. Keep it on your own machine.
-
-Full numbers and methods: [verification.md](docs/verification.md#held-out-results).
 
 ## Try it
 
@@ -146,7 +173,7 @@ Python, FastAPI, PostgreSQL, [sqlglot](https://github.com/tobymao/sqlglot) (read
 
 ## Status
 
-Version 1 is complete. [Version 2](docs/requirements-v2.md) is in progress. The MCP server is built. Search over business definitions (RAG) is built and on by default, using hybrid keyword and embedding search. On BIRD's tuning questions it made no measurable difference ([verification](docs/verification.md#runs-a-b-and-c)); it is on by the owner's choice, because a database without a knowledge file is unaffected ([ADR 0040](docs/adr/0040-knowledge-on-with-hybrid-search.md)). A reviewer agent is built and off by default: on BIRD's tuning questions it made no measurable difference, caught one wrong answer, spoiled one right one and more than doubled the time per question ([verification](docs/verification.md#run-d)). On a second, generated store test set of 100 questions, neither addition made a measurable difference overall; knowledge raised the business-term questions from 4 to 11 of 15 but cost a few others, and the reviewer only rejected right answers ([verification](docs/verification.md#m11b-store-test-set)).
+Version 2 is complete ([requirements](docs/requirements-v2.md)); version 1 is tagged `v1.0.0`. Planned next (version 2.1, not built): a clarifier that asks you when a question is ambiguous. Stretch goals: embeddings stored in PostgreSQL (pgvector), and re-running both versions on stronger models.
 
 ## License
 
